@@ -222,3 +222,77 @@ describe("GitVM remotes", () => {
     expect(hasErr(run(env, "git push"))).toBe(false);
   });
 });
+
+describe("GitVM rebase & cherry-pick", () => {
+  function seeded(): ShellEnv {
+    const env = fresh();
+    run(env, "git init");
+    run(env, 'echo "base" > app.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "base"');
+    return env;
+  }
+
+  it("cherry-pick copies one commit onto the current branch", () => {
+    const env = seeded();
+    run(env, "git switch -c bugfix");
+    run(env, 'echo "sanitized" > security.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "hotfix: sanitize input"');
+    const pickId = env.git!.branches["bugfix"];
+    run(env, "git switch main");
+    const res = text(run(env, `git cherry-pick ${pickId}`));
+    expect(res).toContain("hotfix: sanitize input");
+    expect(env.fs["security.txt"]).toBe("sanitized");
+    // the original commit still exists on bugfix, untouched
+    expect(env.git!.branches["bugfix"]).toBe(pickId);
+    expect(hasErr(run(env, `git cherry-pick ${pickId}`))).toBe(true); // already applied
+  });
+
+  it("rebase replays branch commits onto the target, straightening history", () => {
+    const env = seeded();
+    run(env, "git switch -c feature");
+    run(env, 'echo "f1" > f1.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "feature one"');
+    run(env, 'echo "f2" > f2.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "feature two"');
+    run(env, "git switch main");
+    run(env, 'echo "m" > m.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "main work"');
+    run(env, "git switch feature");
+    const res = text(run(env, "git rebase main"));
+    expect(res).toContain("Applying: feature one");
+    expect(res).toContain("Applying: feature two");
+    expect(res).toContain("Successfully rebased");
+    const vm = env.git!;
+    expect(vm.isAncestor(vm.branches["main"], vm.branches["feature"])).toBe(true);
+    expect(env.fs["m.txt"]).toBe("m"); // main's work present
+    expect(env.fs["f2.txt"]).toBe("f2"); // ours replayed on top
+    // and main can now fast-forward
+    run(env, "git switch main");
+    expect(text(run(env, "git merge feature"))).toContain("Fast-forward");
+  });
+});
+
+describe("GitVM working-tree hygiene", () => {
+  it("switching away removes files tracked only on the departed branch", () => {
+    const env = fresh();
+    run(env, "git init");
+    run(env, 'echo "base" > app.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "base"');
+    run(env, "git switch -c side");
+    run(env, 'echo "secret" > side-only.txt');
+    run(env, "git add .");
+    run(env, 'git commit -m "side work"');
+    run(env, "git switch main");
+    // the regression: side-only.txt used to survive as an untracked stray
+    expect(env.fs["side-only.txt"]).toBeUndefined();
+    expect(env.fs["app.txt"]).toBe("base");
+    run(env, "git switch side");
+    expect(env.fs["side-only.txt"]).toBe("secret");
+  });
+});

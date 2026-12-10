@@ -33,9 +33,9 @@ describe("content graph", () => {
     expect(validateContent()).toEqual([]);
   });
 
-  it("every world lists 4 levels and they exist", () => {
+  it("every world lists at least 4 levels and they exist", () => {
     for (const w of WORLDS) {
-      expect(w.levels.length).toBe(4);
+      expect(w.levels.length).toBeGreaterThanOrEqual(4);
       for (const l of w.levels)
         expect(ALL_LEVELS[l], `${w.id}:${l}`).toBeDefined();
     }

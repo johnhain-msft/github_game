@@ -110,7 +110,8 @@ export const COSMETICS: Cosmetic[] = [
     sprite: "cos_halo",
     source: "level:c4",
   },
-  {
+    { id: "timeband", name: "Timeline Headband", slot: "hat", sprite: "cos_band", source: "level:v5" },
+{
     id: "beanie",
     name: "Cozy Beanie",
     slot: "hat",
@@ -218,6 +219,7 @@ export const DECOR: Decor[] = [
     at: { tx: 20, ty: 6 },
     source: "level:c4",
   },
+  { id: "loomframe", name: "History Loom", sprite: "dec_loom", at: { tx: 20, ty: 3 }, source: "level:v5" },
   {
     id: "stringlights",
     name: "String Lights",

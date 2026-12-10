@@ -31,7 +31,7 @@ export const WORLDS: WorldMeta[] = [
     name: "Versionia",
     badge: "⌥",
     blurb: "The Git District — commits, branches, merges, remotes.",
-    levels: ["v1", "v2", "v3", "v4"],
+    levels: ["v1", "v2", "v3", "v4", "v5"],
     guiRequires: [
       "git status",
       "git add",

@@ -129,7 +129,18 @@ export function drawScene(
         ctx.fillRect(x + 6, y + 6, 2, 2);
       }
       if (k === "wall") ctx.drawImage(renderSprite("brick"), x, y);
+      else if (k === "window") ctx.drawImage(renderSprite("windowwall"), x, y);
+      else if (k === "crate") ctx.drawImage(renderSprite("crate"), x, y);
+      else if (k === "desk") ctx.drawImage(renderSprite("deskt"), x, y);
+      else if (k === "plant") ctx.drawImage(renderSprite("plantbig"), x, y);
+      else if (k === "lamp") ctx.drawImage(renderSprite("lamppost"), x, y);
       else if (k === "hazard") ctx.drawImage(renderSprite("spike"), x, y);
+      else if (k === "floor2") {
+        ctx.fillStyle = theme.accent;
+        ctx.fillRect(x + 3, y + 10, 2, 2);
+        ctx.fillRect(x + 9, y + 4, 2, 2);
+        ctx.fillRect(x + 12, y + 11, 1, 2);
+      }
     }
   }
 
@@ -175,6 +186,41 @@ export function drawScene(
     const bob =
       e.spec.kind === "coin" ? Math.sin(tick / 10 + e.index) * 1.5 : 0;
     ctx.drawImage(renderSprite(s), x, y + bob);
+  }
+
+  // ambient drift — mist, ash, neon flecks, depending on the district
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = theme.accent;
+  for (let i = 0; i < 26; i++) {
+    const seedX = ((i * 7919 + 13) % (lvl.width * TILE));
+    const seedY = ((i * 104729 + 7) % (lvl.height * TILE));
+    const px = (seedX + tick * (0.1 + (i % 3) * 0.08)) % (lvl.width * TILE);
+    const py = (seedY + Math.sin((tick + i * 37) / 90) * 6 + lvl.height * TILE) % (lvl.height * TILE);
+    const sx = px - cx;
+    const sy = py - cy;
+    if (sx >= 0 && sx < VIEW_W && sy >= 0 && sy < VIEW_H) ctx.fillRect(Math.round(sx), Math.round(sy), 1, 1);
+  }
+  ctx.globalAlpha = 1;
+
+  // marquee signs above labeled doors (the districts announce themselves)
+  ctx.font = "7px 'Courier New', monospace";
+  ctx.textAlign = "center";
+  for (const e of lvl.entities) {
+    if (e.spec.kind !== "door" || !e.spec.label) continue;
+    const name = e.spec.label.split(" — ")[0];
+    const x = e.tx * TILE + TILE / 2 - cx;
+    const y = e.ty * TILE - cy;
+    if (x < -80 || x > VIEW_W + 80) continue;
+    const w = Math.max(34, name.length * 5 + 8);
+    const glow = 0.75 + 0.25 * Math.sin(tick / 20 + e.index);
+    ctx.fillStyle = "#0d1117";
+    ctx.fillRect(x - w / 2, y - 14, w, 11);
+    ctx.strokeStyle = e.spec.locked ? "#6e7681" : "#e3b341";
+    ctx.globalAlpha = e.spec.locked ? 0.7 : glow;
+    ctx.strokeRect(x - w / 2 + 0.5, y - 13.5, w - 1, 10);
+    ctx.fillStyle = e.spec.locked ? "#6e7681" : "#e3b341";
+    ctx.fillText(e.spec.locked ? `🔒${name}` : name, x, y - 5.5);
+    ctx.globalAlpha = 1;
   }
 
   // bots

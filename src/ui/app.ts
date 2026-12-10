@@ -175,7 +175,8 @@ export class App {
     }
   }
 
-  enterLevel(id: string): void {
+  /** `from`: where we came from — on the street we spawn at that door instead of mid-map */
+  enterLevel(id: string, from?: string): void {
     const data = ALL_LEVELS[id];
     if (!data) {
       this.toast(`unknown level ${id}`);
@@ -183,6 +184,12 @@ export class App {
     }
     this.levelId = id;
     const parsed = parseLevel(data);
+    if (id === "street" && from) {
+      const door = parsed.entities.find(
+        (e) => e.spec.kind === "door" && e.spec.target === from,
+      );
+      if (door) parsed.spawn = { x: door.tx * 16 + 8, y: (door.ty + 1) * 16 + 8 };
+    }
     this.sim = createSim(
       parsed,
       this.save.clearedGates[id] ?? [],
@@ -358,7 +365,8 @@ export class App {
       return;
     }
     if (target === "home" || target === "street") {
-      this.enterLevel(target);
+      const from = this.levelId === "home" ? "home" : ALL_LEVELS[this.levelId]?.world;
+      this.enterLevel(target, target === "street" ? from : undefined);
       return;
     }
     if (target === "trophies") {
@@ -489,10 +497,10 @@ export class App {
           this.save.flags.ended = true;
           this.persist();
           this.modals.dialogue("★ MOVE-OUT DAY ★", ENDING, () =>
-            this.enterLevel("street"),
+            this.enterLevel("street", data.world),
           );
         } else {
-          this.enterLevel("street");
+          this.enterLevel("street", data.world);
         }
       },
     );

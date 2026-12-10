@@ -24,6 +24,13 @@ export const ENEMIES: Record<string, EnemyDef> = {
     taunt: "<<<<<<< your hopes ======= my chaos >>>>>>>",
     attack: "slams two histories together right on your head!",
   },
+  timeTangler: {
+    id: "timeTangler",
+    name: "The Time Tangler",
+    sprite: "phantom",
+    taunt: "Your history is SPAGHETTI. Merge bubbles all the way down. Unreadable. Beautiful.",
+    attack: "knots another branch into the timeline!",
+  },
   historyEater: {
     id: "historyEater",
     name: "HISTORY-EATER v9",

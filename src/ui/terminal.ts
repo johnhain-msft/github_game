@@ -104,6 +104,7 @@ export class Terminal {
             <div class="term-taunt">${st.def.enemy.taunt}</div>
           </div>
           <div class="term-hearts"></div>
+          <button class="term-retreat" title="retreat (ESC) — the gate stays, you keep your XP">RETREAT ⟵</button>
         </div>
         <div class="term-objective"></div>
         <div class="term-out"></div>
@@ -143,6 +144,7 @@ export class Terminal {
       this.exec("hint");
       this.inputEl.focus();
     });
+    this.root.querySelector(".term-retreat")!.addEventListener("click", () => this.flee());
     const gui = this.root.querySelector(".term-gui");
     if (gui && world) {
       for (const [label, cmd] of world.guiButtons) {
@@ -326,6 +328,7 @@ export class Terminal {
   }
 
   private flee(): void {
+    // allowed any time before victory — including while knocked down
     if (!this.st || this.st.done) return;
     this.close();
     this.onDone?.({ won: false, state: this.st });

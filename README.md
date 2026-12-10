@@ -18,7 +18,8 @@ Walking into one opens the **terminal**: you defeat The Untracked with
 shut down SLOPBOT 9000 with grounded, constrained prompting.
 
 - **Three districts, any order** (people want to learn different things):
-  - **Versionia** — the git cycle, branching, merging & conflicts, remotes
+  - **Versionia** — the git cycle, branching, merging & conflicts, remotes,
+    then rebase & cherry-pick in the Replay Chamber
   - **Octo Tower** — repo visibility, roles & teams, branch protection & PR
     reviews, security posture
   - **Copilot Commons** — explain/suggest, prompt craft, context & custom
@@ -71,7 +72,8 @@ npm run build    # offline single-file build → dist/index.html
 localStorage with flag-guarded migrations.
 
 Controls: **WASD/arrows** walk · **E** talk, read, enter · **M** travel map ·
-in combat, type real commands; `hint` is always free.
+in combat, type real commands; `hint` is always free and RETREAT (or ESC)
+exits any fight — the gate waits, your XP stays.
 
 ## Architecture
 

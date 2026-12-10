@@ -4,7 +4,26 @@ import type { EntitySpec, LevelData, Vec } from "./types";
 
 export const TILE = 16;
 
-export type TileKind = "floor" | "wall" | "hazard";
+export type TileKind =
+  | "floor"
+  | "floor2" // decorated floor — walkable, renders with detail
+  | "wall"
+  | "window" // wall variant with a lit window
+  | "crate"
+  | "desk"
+  | "plant"
+  | "lamp"
+  | "hazard";
+
+/** everything that blocks movement */
+export function isSolidTile(k: TileKind): boolean {
+  return k !== "floor" && k !== "floor2" && k !== "hazard";
+}
+
+/** everything a path may walk on */
+export function isWalkableTile(k: TileKind): boolean {
+  return k === "floor" || k === "floor2";
+}
 
 export interface PlacedEntity {
   spec: EntitySpec;
@@ -26,7 +45,13 @@ export interface ParsedLevel {
 
 const BASE_TILES: Record<string, TileKind> = {
   "#": "wall",
+  "!": "window",
+  "*": "crate",
+  "=": "desk",
+  "&": "plant",
+  "|": "lamp",
   "^": "hazard",
+  ",": "floor2",
   ".": "floor",
   " ": "floor",
 };

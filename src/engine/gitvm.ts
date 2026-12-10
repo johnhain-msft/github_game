@@ -121,12 +121,20 @@ export class GitVM {
     return c;
   }
 
-  /** replace tracked files in the working tree with a commit's tree, keep untracked */
+  /** replace tracked files in the working tree with a commit's tree, keep untracked.
+   *  prevTree is the tree we are LEAVING — its files must be removed too, or a
+   *  file tracked only on the old branch would survive as an untracked stray. */
   private checkoutTree(
     fs: Record<string, string>,
     tree: Record<string, string>,
+    prevTree: Record<string, string> = this.headTree(),
   ): void {
-    for (const p of this.trackedPaths()) delete fs[p];
+    const drop = new Set([
+      ...Object.keys(prevTree),
+      ...Object.keys(this.index),
+      ...Object.keys(tree),
+    ]);
+    for (const p of drop) delete fs[p];
     for (const [p, c] of Object.entries(tree)) fs[p] = c;
   }
 
@@ -164,6 +172,10 @@ export class GitVM {
         return this.cmdCheckout(args.slice(1), env);
       case "merge":
         return this.cmdMerge(args.slice(1), env);
+      case "cherry-pick":
+        return this.cmdCherryPick(args.slice(1), env);
+      case "rebase":
+        return this.cmdRebase(args.slice(1), env);
       case "remote":
         return this.cmdRemote(args.slice(1));
       case "push":
@@ -333,7 +345,8 @@ export class GitVM {
   pendingMergeFrom: string | null = null;
 
   private cmdLog(args: string[]): OutLine[] {
-    const head = this.headCommit();
+    const branchArg = args.find((a) => !a.startsWith("-") && this.branches[a]);
+    const head = branchArg ? this.commits[this.branches[branchArg]] : this.headCommit();
     if (!head)
       return [
         err("fatal: your current branch 'main' does not have any commits yet"),
@@ -427,8 +440,9 @@ export class GitVM {
           "(sim) commit your changes first — this simulation has no stash",
         ),
       ];
+    const departing = this.headTree();
     this.headBranch = name;
-    this.checkoutTree(env.fs, this.headTree());
+    this.checkoutTree(env.fs, this.headTree(), departing);
     return [
       L("ok", `Switched to ${create ? "a new branch" : "branch"} '${name}'`),
     ];
@@ -485,7 +499,7 @@ export class GitVM {
     if (this.isAncestor(theirsId, ours.id)) return [out("Already up to date.")];
     if (this.isAncestor(ours.id, theirsId)) {
       this.branches[this.headBranch!] = theirsId;
-      this.checkoutTree(env.fs, theirs.tree);
+      this.checkoutTree(env.fs, theirs.tree, ours.tree);
       return [out(`Updating ${ours.id}..${theirsId}`), L("ok", "Fast-forward")];
     }
     // three-way
@@ -523,11 +537,102 @@ export class GitVM {
       tree,
     );
     this.branches[this.headBranch!] = c.id;
-    this.checkoutTree(env.fs, tree);
+    this.checkoutTree(env.fs, tree, ours.tree);
     lines.push(
       out(`Merge made by the 'ort' strategy.`),
       L("ok", `[${this.headBranch} ${c.id}] Merge branch '${name}'`),
     );
+    return lines;
+  }
+
+  /** files a commit changed relative to its first parent */
+  private diffOf(c: Commit): Record<string, string> {
+    const parent = c.parents.length ? this.commits[c.parents[0]].tree : {};
+    const out: Record<string, string> = {};
+    for (const [path, content] of Object.entries(c.tree))
+      if (parent[path] !== content) out[path] = content;
+    return out;
+  }
+
+  /** resolve a revision: a branch name (its tip) or a commit-id prefix */
+  private findCommit(rev: string): Commit | null {
+    if (this.branches[rev]) return this.commits[this.branches[rev]];
+    const hits = Object.values(this.commits).filter((c) => c.id.startsWith(rev));
+    return hits.length === 1 ? hits[0] : null;
+  }
+
+  private cmdCherryPick(args: string[], env: ShellEnv): OutLine[] {
+    const ref = args[0];
+    if (!ref) return [err("usage: git cherry-pick <commit-id>  (ids from git log --oneline)")];
+    const pick = this.findCommit(ref);
+    if (!pick) return [err(`fatal: bad revision '${ref}'`)];
+    const head = this.headCommit();
+    if (!head) return [err("fatal: cherry-pick needs a commit to build on — make one first")];
+    if (this.isAncestor(pick.id, head.id))
+      return [err(`error: commit ${pick.id} is already part of this history`)];
+    const diff = this.diffOf(pick);
+    if (Object.keys(diff).every((path) => head.tree[path] === diff[path]))
+      return [
+        err("The previous cherry-pick is now empty - these changes are already here."),
+      ];
+    for (const path of Object.keys(diff))
+      if (head.tree[path] !== undefined && head.tree[path] !== (this.commits[pick.parents[0]]?.tree[path] ?? undefined) && head.tree[path] !== diff[path])
+        return [
+          err(`error: could not apply ${pick.id}… ${pick.msg}`),
+          L("sim", "(sim) this cherry-pick would conflict — in real git you'd resolve markers like a merge; pick a commit that doesn't collide"),
+        ];
+    const c = this.newCommit(pick.msg, [head.id], { ...head.tree, ...diff });
+    this.branches[this.headBranch!] = c.id;
+    this.checkoutTree(env.fs, c.tree, head.tree);
+    return [
+      L("ok", `[${this.headBranch} ${c.id}] ${pick.msg}`),
+      out(` 1 commit copied onto ${this.headBranch} (original ${pick.id} is untouched)`),
+    ];
+  }
+
+  private cmdRebase(args: string[], env: ShellEnv): OutLine[] {
+    const ontoName = args[0];
+    if (!ontoName || !this.branches[ontoName])
+      return [err(`fatal: invalid upstream '${ontoName ?? ""}'`)];
+    if (this.conflict) return [err("error: resolve your current conflict first")];
+    const branch = this.headBranch!;
+    if (ontoName === branch) return [err(`fatal: cannot rebase '${branch}' onto itself`)];
+    const headId = this.branches[branch];
+    const ontoId = this.branches[ontoName];
+    if (this.isAncestor(headId, ontoId)) {
+      // nothing unique here: fast-forward
+      this.branches[branch] = ontoId;
+      this.checkoutTree(env.fs, this.commits[ontoId].tree);
+      return [out(`Fast-forwarded ${branch} to ${ontoName}.`)];
+    }
+    if (this.isAncestor(ontoId, headId)) return [out("Current branch is already up to date.")];
+    // commits unique to this branch since the merge base, oldest first
+    const unique: Commit[] = [];
+    let cur: Commit | undefined = this.commits[headId];
+    while (cur && !this.isAncestor(cur.id, ontoId)) {
+      unique.unshift(cur);
+      cur = cur.parents.length ? this.commits[cur.parents[0]] : undefined;
+    }
+    let tipId = ontoId;
+    const lines: OutLine[] = [out(`First, rewinding head to replay your work on top of ${ontoName}...`)];
+    for (const c of unique) {
+      const diff = this.diffOf(c);
+      const baseTree = this.commits[tipId].tree;
+      for (const path of Object.keys(diff))
+        if (baseTree[path] !== undefined && this.commits[c.parents[0]]?.tree[path] !== baseTree[path] && baseTree[path] !== diff[path])
+          return [
+            err(`error: could not apply ${c.id}… ${c.msg}`),
+            L("sim", "(sim) this rebase would conflict — real git pauses for you to resolve each commit; this simulation rebases non-colliding work"),
+          ];
+      const replayed = this.newCommit(c.msg, [tipId], { ...baseTree, ...diff });
+      lines.push(out(`Applying: ${c.msg}`));
+      tipId = replayed.id;
+    }
+    const oldTree = this.commits[headId].tree;
+    this.branches[branch] = tipId;
+    this.checkoutTree(env.fs, this.commits[tipId].tree, oldTree);
+    lines.push(L("ok", `Successfully rebased and updated refs/heads/${branch}.`));
+    lines.push(L("sim", "(sim) note: the old commits still exist — rebase copies, it doesn't move. Never rebase commits others already pulled."));
     return lines;
   }
 
@@ -607,8 +712,9 @@ export class GitVM {
     const local = this.branches[branch];
     if (!local || this.isAncestor(local, remoteTip)) {
       if (local === remoteTip) return [out("Already up to date.")];
+      const old = local ? this.commits[local].tree : {};
       this.branches[branch] = remoteTip;
-      this.checkoutTree(env.fs, this.commits[remoteTip].tree);
+      this.checkoutTree(env.fs, this.commits[remoteTip].tree, old);
       return [
         out(`Updating ${local ?? "(none)"}..${remoteTip}`),
         L("ok", "Fast-forward"),

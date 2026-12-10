@@ -7,7 +7,7 @@
  */
 
 import { createRng, type Rng } from "./rng";
-import { TILE, type ParsedLevel, tileAt } from "./tilemap";
+import { TILE, type ParsedLevel, isSolidTile, isWalkableTile, tileAt } from "./tilemap";
 import type { Facing, InputSample, StepEvent, Vec } from "./types";
 
 export const DT = 1 / 60;
@@ -123,9 +123,9 @@ export function clearGate(sim: Sim, index: number): void {
   for (const [k, v] of sim.gateTiles) if (v === index) sim.gateTiles.delete(k);
 }
 
-/** solid = wall tile OR an uncleared encounter gate tile */
+/** solid = any solid tile OR an uncleared encounter gate tile */
 function solidAt(sim: Sim, tx: number, ty: number): boolean {
-  if (tileAt(sim.level, tx, ty) === "wall") return true;
+  if (isSolidTile(tileAt(sim.level, tx, ty))) return true;
   return sim.gateTiles.has(`${tx},${ty}`);
 }
 
@@ -373,7 +373,7 @@ export function bfsPath(
       .map((e) => `${e.tx},${e.ty}`),
   );
   const walkable = (tx: number, ty: number): boolean => {
-    if (tileAt(lvl, tx, ty) !== "floor") return false;
+    if (!isWalkableTile(tileAt(lvl, tx, ty))) return false;
     if (!gatesOpen && gates.has(`${tx},${ty}`)) return false;
     return true;
   };

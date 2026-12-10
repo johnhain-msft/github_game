@@ -22,7 +22,8 @@ export const PAL: Record<string, string> = {
   Y: "#e3b341", // bright gold
   o: "#db6d28", // orange
   c: "#39c5cf", // cyan
-  n: "#8b949e", // steel
+  n: "#6e5a3a", // dark wood
+  N: "#a8824f", // light wood
   t: "#e3b58f", // skin (swapped)
   h: "#4a2e1d", // hair (swapped)
   j: "#1f6feb", // jacket (swapped)
@@ -539,6 +540,10 @@ export const SPRITES: Record<string, string[]> = {
     "....rrrkrrr.....",
     "....rr.k.rr.....",
   ],
+  cos_band: [
+    "....ccccccc.....",
+    "...cBcBcBcBc....",
+  ],
   // ── room decorations ──
   dec_poster1: [
     "kkkkkkkkkkkk....",
@@ -643,6 +648,14 @@ export const SPRITES: Record<string, string[]> = {
     "...kkkkkkk......",
     "....k..k........",
   ],
+  dec_loom: [
+    "..kkkkkkkkkk....",
+    "..kE.B.v.Y.k....",
+    "..kEBBvvYYEk....",
+    "..k.E.B.v..k....",
+    "..kEEBBvvYYk....",
+    "..kkkkkkkkkk....",
+  ],
   dec_lights: [
     "y..c..Y..b..y...",
     ".yy.cc.YY.bb....",
@@ -658,6 +671,97 @@ export const SPRITES: Record<string, string[]> = {
     "...kk...kk......",
   ],
   // ── top-down tiles & props ──
+  crate: [
+    "kkkkkkkkkkkkkkkk",
+    "knNNNNNNNNNNNNnk",
+    "kNnnnnnnnnnnnnNk",
+    "kNnNNNNNNNNNNnNk",
+    "kNnNnnnnnnnnNnNk",
+    "kNnNnNNNNNNnNnNk",
+    "kNnNnNnnnnNnNnNk",
+    "kNnNnNnnnnNnNnNk",
+    "kNnNnNNNNNNnNnNk",
+    "kNnNnnnnnnnnNnNk",
+    "kNnNNNNNNNNNNnNk",
+    "kNnnnnnnnnnnnnNk",
+    "knNNNNNNNNNNNNnk",
+    "kkkkkkkkkkkkkkkk",
+    "kggggggggggggggk",
+    "kkkkkkkkkkkkkkkk",
+  ],
+  deskt: [
+    "kkkkkkkkkkkkkkkk",
+    "knnnnnnnnnnnnnnk",
+    "kNNNNNNNNNNNNNNk",
+    "kNNNNNNNNNNNNNNk",
+    "kNNNcWcNNNNNNNNk",
+    "kNNNWcWNNNyyNNNk",
+    "kNNNcWcNNNyyNNNk",
+    "kNNNNNNNNNNNNNNk",
+    "kNNNNNNNNNNNNNNk",
+    "knnnnnnnnnnnnnnk",
+    "kkkkkkkkkkkkkkkk",
+    "..kn........nk..",
+    "..kn........nk..",
+    "..kn........nk..",
+    "..kk........kk..",
+    "................",
+  ],
+  plantbig: [
+    "......EE........",
+    "....EEEEEE......",
+    "...EEeEEeEE.....",
+    "..EEEEEEEEEE....",
+    "..eEE.EEE.EE....",
+    "...EEEEEEEE.....",
+    "....eEEEEe......",
+    "......EE........",
+    ".....nnnn.......",
+    "....nNNNNn......",
+    "....nNNNNn......",
+    "...knNNNNnk.....",
+    "...kknnnnkk.....",
+    "....kkkkkk......",
+    "................",
+    "................",
+  ],
+  windowwall: [
+    "kkkkkkkkkkkkkkkk",
+    "kggggggkkggggggk",
+    "kggkkkkkkkkkkggk",
+    "kggkyyyyyyyykggk",
+    "kggkYYkkYYYYkggk",
+    "kggkYYkkYYYYkggk",
+    "kggkyyyyyyyykggk",
+    "kggkkkkkkkkkkggk",
+    "kkkkkkkkkkkkkkkk",
+    "kgggkggggggkgggk",
+    "kgggkggggggkgggk",
+    "kkkkkkkkkkkkkkkk",
+    "kggggggkkggggggk",
+    "kggggggkkggggggk",
+    "kkkkkkkkkkkkkkkk",
+    "kkkkkkkkkkkkkkkk",
+  ],
+  lamppost: [
+    ".....kkkkk......",
+    "....kYYYYYk.....",
+    "....kYWWYYk.....",
+    "....kYYYYYk.....",
+    ".....kkkkk......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    ".......kk.......",
+    "......kkkk......",
+    ".....kkkkkk.....",
+    "................",
+  ],
+
   floor: [
     "gggggggggggggggg",
     "g..............g",
