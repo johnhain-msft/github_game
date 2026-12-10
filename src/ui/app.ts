@@ -1,0 +1,515 @@
+/**
+ * App orchestrator: scenes (title → intro → levels), the fixed-timestep loop,
+ * event routing, progression, trophies, and the debug handles that make
+ * automated playtesting possible (window.__app / window.__game).
+ */
+
+import { DT, blockAtGate, createSim, step, type Sim } from "../engine/physics";
+import { parseLevel } from "../engine/tilemap";
+import { IDLE_INPUT, type InputSample, type StepEvent } from "../engine/types";
+import {
+  gradeRun,
+  guiReady,
+  levelForXp,
+  maxHearts,
+  POWERS,
+  type SaveData,
+  type TrophyData,
+  noteMastery,
+} from "../engine/progress";
+import { playEncounter, type EncounterState } from "../engine/encounter";
+import { loadSave, persistSave, wipeSave } from "../game/state";
+import {
+  ACTIONS_LOCKED,
+  ENDING,
+  HOW_TO_PLAY,
+  INTRO,
+  WORLD_CLEAR,
+} from "../game/story";
+import {
+  ALL_ENCOUNTERS,
+  ALL_LEVELS,
+  WORLDS,
+  validateContent,
+  worldOf,
+} from "../game/worlds/registry";
+import { audio } from "./audio";
+import { Hud } from "./hud";
+import { Modals } from "./modals";
+import { VIEW_H, VIEW_W, drawScene, updateCamera, type Camera } from "./render";
+import { Terminal } from "./terminal";
+
+interface RunStats {
+  startTime: number;
+  heartsLost: number;
+  hintsUsed: number;
+  transcript: string[];
+  lessons: Set<string>;
+}
+
+export class App {
+  save: SaveData;
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private sim: Sim | null = null;
+  private cam: Camera = { x: 0, y: 0 };
+  private keys = new Set<string>();
+  private jumpPressed = false;
+  private interactPressed = false;
+  private terminal: Terminal;
+  private modals: Modals;
+  private hud: Hud;
+  private titleEl: HTMLElement;
+  private toastEl: HTMLElement;
+  private hearts = 2;
+  private levelId = "street";
+  private run: RunStats = this.freshRun();
+  private tick = 0;
+  private shake = 0;
+  private acc = 0;
+  private last = 0;
+  private reducedMotion = false;
+
+  constructor(root: HTMLElement) {
+    this.save = loadSave();
+    root.innerHTML = "";
+    const stage = document.createElement("div");
+    stage.id = "stage";
+    root.appendChild(stage);
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = VIEW_W;
+    this.canvas.height = VIEW_H;
+    this.canvas.id = "game-canvas";
+    stage.appendChild(this.canvas);
+    this.ctx = this.canvas.getContext("2d")!;
+    this.hud = new Hud(
+      stage,
+      () => this.openMap(),
+      () => this.modals.dialogue("HOW TO PLAY", HOW_TO_PLAY),
+    );
+    this.terminal = new Terminal(stage);
+    this.modals = new Modals(stage);
+    this.toastEl = document.createElement("div");
+    this.toastEl.id = "toasts";
+    stage.appendChild(this.toastEl);
+    this.titleEl = document.createElement("div");
+    this.titleEl.id = "title-screen";
+    this.buildTitle();
+    stage.appendChild(this.titleEl);
+    this.reducedMotion =
+      typeof matchMedia !== "undefined" &&
+      matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    window.addEventListener("keydown", (e) => this.onKey(e, true));
+    window.addEventListener("keyup", (e) => this.onKey(e, false));
+    audio.init();
+    audio.play("title");
+    this.installDebugHandles();
+    requestAnimationFrame((t) => {
+      this.last = t;
+      requestAnimationFrame((t2) => this.frame(t2));
+    });
+  }
+
+  private freshRun(): RunStats {
+    return {
+      startTime: 0,
+      heartsLost: 0,
+      hintsUsed: 0,
+      transcript: [],
+      lessons: new Set(),
+    };
+  }
+
+  private buildTitle(): void {
+    this.titleEl.innerHTML = `
+      <div class="title-art">
+        <div class="title-logo">PUSH <span>TO</span> START</div>
+        <div class="title-sub">an 8-bit quest through git, GitHub &amp; Copilot</div>
+        <div class="title-story">rogue AIs took the marketplace. a junior dev takes it back.</div>
+        <button class="title-btn">▸ PUSH TO START ◂</button>
+        <div class="title-hint">A/D move · W/space jump · E interact · M map</div>
+        <div class="title-reset"><button class="title-wipe">reset save</button></div>
+      </div>`;
+    this.titleEl
+      .querySelector(".title-btn")!
+      .addEventListener("click", () => this.start());
+    this.titleEl.querySelector(".title-wipe")!.addEventListener("click", () => {
+      if (confirm("Erase all progress?")) {
+        wipeSave();
+        location.reload();
+      }
+    });
+  }
+
+  private start(): void {
+    this.titleEl.classList.add("hidden");
+    if (!this.save.seenIntro) {
+      this.modals.intro(this.save, () => {
+        this.modals.dialogue("DEVTOWN", INTRO, () => {
+          this.save.seenIntro = true;
+          this.persist();
+          this.enterLevel("home");
+        });
+      });
+    } else {
+      this.enterLevel("street");
+    }
+  }
+
+  enterLevel(id: string): void {
+    const data = ALL_LEVELS[id];
+    if (!data) {
+      this.toast(`unknown level ${id}`);
+      return;
+    }
+    this.levelId = id;
+    const parsed = parseLevel(data);
+    this.sim = createSim(parsed, this.save.clearedGates[id] ?? []);
+    this.cam = { x: 0, y: 0 };
+    this.hearts = maxHearts(this.save);
+    this.run = this.freshRun();
+    this.run.startTime = performance.now();
+    audio.play(data.music ?? "world");
+    if (data.intro && !this.save.flags[`intro_${id}`]) {
+      this.save.flags[`intro_${id}`] = true;
+      this.modals.dialogue(data.name, data.intro);
+    }
+    this.persist();
+  }
+
+  private onKey(e: KeyboardEvent, down: boolean): void {
+    if (this.terminal.isOpen) return;
+    const k = e.key.toLowerCase();
+    if (down && this.modals.isOpen) return;
+    if (down && !e.repeat) {
+      if (k === "w" || k === "arrowup" || k === " ") this.jumpPressed = true;
+      if (k === "e" || k === "enter") this.interactPressed = true;
+      if (k === "m") this.openMap();
+    }
+    if (
+      [
+        "w",
+        "a",
+        "s",
+        "d",
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        " ",
+      ].includes(k)
+    ) {
+      e.preventDefault();
+      if (down) this.keys.add(k);
+      else this.keys.delete(k);
+    }
+  }
+
+  private sampleInput(): InputSample {
+    const s: InputSample = {
+      ...IDLE_INPUT,
+      left: this.keys.has("a") || this.keys.has("arrowleft"),
+      right: this.keys.has("d") || this.keys.has("arrowright"),
+      jump:
+        this.keys.has("w") || this.keys.has("arrowup") || this.keys.has(" "),
+      down: this.keys.has("s") || this.keys.has("arrowdown"),
+      jumpPressed: this.jumpPressed,
+      interactPressed: this.interactPressed,
+    };
+    this.jumpPressed = false;
+    this.interactPressed = false;
+    return s;
+  }
+
+  private openMap(): void {
+    if (this.terminal.isOpen || this.modals.isOpen) return;
+    this.modals.map(this.save, (target) => this.routeDoor(target));
+  }
+
+  private frame(now: number): void {
+    this.acc += Math.min((now - this.last) / 1000, 0.25);
+    this.last = now;
+    const active =
+      this.sim &&
+      !this.terminal.isOpen &&
+      !this.modals.isOpen &&
+      this.titleEl.classList.contains("hidden");
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      this.tick++;
+      if (active && this.sim) {
+        const evs = step(this.sim, this.sampleInput());
+        for (const ev of evs) this.onEvent(ev);
+        updateCamera(this.cam, this.sim);
+        if (this.shake > 0) this.shake = Math.max(0, this.shake - 0.15);
+      }
+    }
+    if (this.sim) {
+      drawScene(
+        this.ctx,
+        this.sim,
+        this.cam,
+        this.save.avatar,
+        this.tick,
+        this.reducedMotion ? 0 : this.shake,
+      );
+      this.hud.update(
+        this.save,
+        this.hearts,
+        `${ALL_LEVELS[this.levelId].name}`,
+      );
+    }
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  private onEvent(ev: StepEvent): void {
+    const sim = this.sim!;
+    switch (ev.type) {
+      case "jump":
+        audio.sfx("jump");
+        break;
+      case "land":
+        audio.sfx("land");
+        break;
+      case "coin":
+        this.save.coins++;
+        this.save.xp += 2;
+        audio.sfx("coin");
+        this.float("+◉", ev.at.x, ev.at.y);
+        break;
+      case "checkpoint":
+        audio.sfx("checkpoint");
+        this.toast("checkpoint ✓");
+        break;
+      case "stomp":
+        this.save.xp += 5;
+        audio.sfx("stomp");
+        this.float("+5xp", ev.at.x, ev.at.y);
+        break;
+      case "hurt":
+        this.hearts--;
+        this.run.heartsLost++;
+        this.shake = this.reducedMotion ? 0 : 5;
+        audio.sfx("hurt");
+        if (this.hearts <= 0) {
+          this.toast("knocked out — back to the checkpoint, hearts refilled");
+          sim.player.pos = { ...sim.checkpoint };
+          sim.player.vel = { x: 0, y: 0 };
+          this.hearts = maxHearts(this.save);
+        }
+        break;
+      case "sign":
+        audio.sfx("sign");
+        this.modals.dialogue("…", ev.text);
+        break;
+      case "npc":
+        audio.sfx("sign");
+        this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
+        break;
+      case "door":
+        audio.sfx("door");
+        this.routeDoor(ev.target, ev.locked);
+        break;
+      case "encounter":
+        this.openEncounter(ev.encounterId, ev.index);
+        break;
+      case "exit":
+        this.completeLevel();
+        break;
+    }
+  }
+
+  routeDoor(target: string, locked?: boolean): void {
+    if (locked || target === "actions") {
+      this.modals.dialogue("🔒 ACTIONS FOUNDRY", ACTIONS_LOCKED);
+      return;
+    }
+    if (target === "home" || target === "street") {
+      this.enterLevel(target);
+      return;
+    }
+    if (target === "trophies") {
+      this.modals.trophies(this.save);
+      return;
+    }
+    if (target === "bench") {
+      this.modals.bench(this.save, () => this.persist());
+      return;
+    }
+    const world = worldOf(target);
+    if (world)
+      this.modals.levelSelect(world, this.save, (lid) => this.enterLevel(lid));
+  }
+
+  openEncounter(encounterId: string, entityIndex: number): void {
+    if (this.terminal.isOpen || this.modals.isOpen) return;
+    const def = ALL_ENCOUNTERS[encounterId];
+    if (!def || !this.sim) return;
+    blockAtGate(this.sim, entityIndex);
+    this.terminal.open(def, maxHearts(this.save), this.save, (result) => {
+      this.encounterDone(result.won, result.state, entityIndex);
+    });
+  }
+
+  private encounterDone(
+    won: boolean,
+    st: EncounterState,
+    entityIndex: number,
+  ): void {
+    const sim = this.sim!;
+    this.run.hintsUsed += st.hintsUsed;
+    this.run.heartsLost += this.terminal.heartsLost;
+    this.run.transcript.push(`— vs ${st.def.enemy.name} —`, ...st.transcript);
+    if (!won) {
+      // retreat a safe distance so the gate doesn't instantly reopen
+      const gate = sim.level.entities.find((e) => e.index === entityIndex);
+      if (gate) {
+        const gx = gate.tx * 16 + 8;
+        sim.player.pos.x += sim.player.pos.x < gx ? -24 : 24;
+        sim.player.vel.x = 0;
+      }
+      audio.play(ALL_LEVELS[this.levelId].music ?? "world");
+      return;
+    }
+    const before = levelForXp(this.save.xp);
+    this.save.xp += st.xpEarned;
+    noteMastery(this.save, st.creditEarned);
+    for (const c of st.creditEarned) this.run.lessons.add(c);
+    sim.cleared.add(entityIndex);
+    this.save.clearedGates[this.levelId] = [...sim.cleared];
+    audio.play(ALL_LEVELS[this.levelId].music ?? "world");
+    const after = levelForXp(this.save.xp);
+    if (after > before) {
+      const powers = POWERS.filter((p) => p.level === after).map(
+        (p) => `${p.name} — ${p.desc}`,
+      );
+      this.modals.levelUp(after, powers);
+      this.hearts = maxHearts(this.save);
+    }
+    for (const w of WORLDS) {
+      if (
+        !this.save.guiUnlocked.includes(w.id) &&
+        guiReady(this.save, w.guiRequires)
+      ) {
+        this.save.guiUnlocked.push(w.id);
+        audio.sfx("unlock");
+        this.modals.dialogue("🖥 GUI UNLOCKED", [
+          `You've proven you know ${w.name}'s commands by hand.`,
+          `The ${w.name} PANEL now appears in fights there — click buttons instead of typing.`,
+          "That's the real-world arc: learn the CLI, earn the GUI, keep the understanding.",
+        ]);
+      }
+    }
+    this.persist();
+  }
+
+  private completeLevel(): void {
+    const data = ALL_LEVELS[this.levelId];
+    if (data.world === "hub") return;
+    const grade = gradeRun(this.run.heartsLost, this.run.hintsUsed);
+    const t: TrophyData = {
+      levelId: this.levelId,
+      world: data.world,
+      levelName: data.name,
+      grade,
+      timeMs: performance.now() - this.run.startTime,
+      heartsLost: this.run.heartsLost,
+      hintsUsed: this.run.hintsUsed,
+      transcript: this.run.transcript,
+      lessons: [...this.run.lessons],
+      dateISO: new Date().toISOString(),
+    };
+    const prev = this.save.trophies[this.levelId];
+    const order = { S: 3, A: 2, B: 1 } as const;
+    if (!prev || order[grade] >= order[prev.grade])
+      this.save.trophies[this.levelId] = t;
+    delete this.save.clearedGates[this.levelId]; // next visit is a fresh, replayable run
+    this.save.xp += 25;
+    const extra: string[] = [];
+    const world = worldOf(data.world);
+    let endingNext = false;
+    if (
+      world &&
+      world.levels.every((l) => this.save.trophies[l]) &&
+      !this.save.flags[`clear_${world.id}`]
+    ) {
+      this.save.flags[`clear_${world.id}`] = true;
+      extra.push(...(WORLD_CLEAR[world.id] ?? []));
+      if (WORLDS.every((w) => w.levels.every((l) => this.save.trophies[l])))
+        endingNext = true;
+    }
+    this.persist();
+    this.modals.trophyAward(
+      prev && order[prev.grade] > order[grade]
+        ? { ...t, grade: prev.grade }
+        : t,
+      extra,
+      () => {
+        if (endingNext && !this.save.flags.ended) {
+          this.save.flags.ended = true;
+          this.persist();
+          this.modals.dialogue("★ MOVE-OUT DAY ★", ENDING, () =>
+            this.enterLevel("street"),
+          );
+        } else {
+          this.enterLevel("street");
+        }
+      },
+    );
+  }
+
+  private toast(msg: string): void {
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = msg;
+    this.toastEl.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  private float(text: string, x: number, y: number): void {
+    if (this.reducedMotion) return;
+    const el = document.createElement("div");
+    el.className = "float";
+    el.textContent = text;
+    const scale = this.canvas.clientWidth / VIEW_W;
+    el.style.left = `${(x - this.cam.x) * scale}px`;
+    el.style.top = `${(y - this.cam.y - 20) * scale}px`;
+    this.toastEl.appendChild(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
+  private persist(): void {
+    persistSave(this.save);
+  }
+
+  /** debug handles — first-class playtest infrastructure */
+  private installDebugHandles(): void {
+    const w = window as unknown as Record<string, unknown>;
+    w.__app = {
+      app: this,
+      save: () => this.save,
+      enterLevel: (id: string) => {
+        this.modals.closeAll();
+        this.titleEl.classList.add("hidden");
+        this.enterLevel(id);
+      },
+      sim: () => this.sim,
+      validate: () => validateContent(),
+      autoWin: (encounterId: string) => {
+        const def = ALL_ENCOUNTERS[encounterId];
+        const st = playEncounter(def, def.solution);
+        return { done: st.done, xp: st.xpEarned };
+      },
+      grantXp: (n: number) => {
+        this.save.xp += n;
+        this.persist();
+      },
+      wipe: () => {
+        wipeSave();
+        location.reload();
+      },
+    };
+    w.__game = () => this.sim;
+  }
+}

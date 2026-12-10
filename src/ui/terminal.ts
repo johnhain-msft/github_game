@@ -1,0 +1,327 @@
+/**
+ * The terminal overlay — combat. Renders encounter state, routes typed commands
+ * through the encounter runtime, shows hints/skills/macros/GUI panel, and
+ * reports the outcome back to the app. DOM-based for crisp text.
+ */
+
+import {
+  currentObjective,
+  encounterCommand,
+  retryEncounter,
+  startEncounter,
+  type EncounterDef,
+  type EncounterState,
+} from "../engine/encounter";
+import type { OutLine } from "../engine/shell";
+import { agentsUnlocked, hasPower, type SaveData } from "../engine/progress";
+import { worldOf } from "../game/worlds/registry";
+import { audio } from "./audio";
+import { renderSprite } from "./sprites";
+
+export interface TerminalResult {
+  won: boolean;
+  state: EncounterState;
+}
+
+export class Terminal {
+  private root: HTMLElement;
+  private outEl!: HTMLElement;
+  private inputEl!: HTMLInputElement;
+  private objEl!: HTMLElement;
+  private hpEl!: HTMLElement;
+  private heartsEl!: HTMLElement;
+  private skillsEl!: HTMLElement;
+  private st: EncounterState | null = null;
+  private save: SaveData | null = null;
+  private onDone: ((r: TerminalResult) => void) | null = null;
+  private totalHeartsLost = 0;
+  private freeHintUsed = false;
+
+  constructor(parent: HTMLElement) {
+    this.root = document.createElement("div");
+    this.root.id = "terminal";
+    this.root.className = "hidden";
+    parent.appendChild(this.root);
+  }
+
+  get isOpen(): boolean {
+    return !this.root.classList.contains("hidden");
+  }
+
+  open(
+    def: EncounterDef,
+    hearts: number,
+    save: SaveData,
+    onDone: (r: TerminalResult) => void,
+  ): void {
+    this.save = save;
+    this.onDone = onDone;
+    this.totalHeartsLost = 0;
+    this.freeHintUsed = false;
+    this.st = startEncounter(def, hearts);
+    this.build();
+    this.root.classList.remove("hidden");
+    audio.play("tense");
+    for (const line of def.intro) this.print({ kind: "sys", text: line });
+    this.print({
+      kind: "sys",
+      text: "— objectives appear above. type commands. 'hint' is free. ESC retreats. —",
+    });
+    // hired agents make their opening moves
+    if (agentsUnlocked(save) && save.agentHires.length) {
+      for (const name of save.agentHires) {
+        const macro = save.macros.find((m) => m.name === name);
+        if (!macro) continue;
+        this.print({ kind: "sim", text: `[agent:${name}] reporting for duty` });
+        for (const cmd of macro.commands) this.exec(cmd, `agent:${name}`);
+        if (this.st.done) break;
+      }
+    }
+    this.refresh();
+    this.inputEl.focus();
+  }
+
+  close(): void {
+    this.root.classList.add("hidden");
+  }
+
+  private build(): void {
+    const st = this.st!;
+    const world = worldOf(st.def.world);
+    const guiUnlocked = this.save!.guiUnlocked.includes(st.def.world);
+    this.root.innerHTML = `
+      <div class="term-frame">
+        <div class="term-head">
+          <canvas class="term-portrait" width="16" height="16"></canvas>
+          <div class="term-foe">
+            <div class="term-foename">${st.def.enemy.name}</div>
+            <div class="term-hp"></div>
+            <div class="term-taunt">${st.def.enemy.taunt}</div>
+          </div>
+          <div class="term-hearts"></div>
+        </div>
+        <div class="term-objective"></div>
+        <div class="term-out"></div>
+        <div class="term-skills"></div>
+        <div class="term-inputrow">
+          <span class="term-prompt">dev@devtown:~$</span>
+          <input class="term-input" spellcheck="false" autocomplete="off" />
+          <button class="term-hintbtn" title="free hint">hint ☆</button>
+        </div>
+        ${guiUnlocked && world ? `<div class="term-gui"><span class="term-guilabel">${world.name} PANEL (earned):</span></div>` : ""}
+      </div>`;
+    const portrait = this.root.querySelector(
+      ".term-portrait",
+    ) as HTMLCanvasElement;
+    const pctx = portrait.getContext("2d")!;
+    pctx.imageSmoothingEnabled = false;
+    pctx.drawImage(renderSprite(st.def.enemy.sprite), 0, 0);
+    this.outEl = this.root.querySelector(".term-out")!;
+    this.objEl = this.root.querySelector(".term-objective")!;
+    this.hpEl = this.root.querySelector(".term-hp")!;
+    this.heartsEl = this.root.querySelector(".term-hearts")!;
+    this.skillsEl = this.root.querySelector(".term-skills")!;
+    this.inputEl = this.root.querySelector(".term-input")!;
+    this.inputEl.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        const v = this.inputEl.value;
+        this.inputEl.value = "";
+        this.exec(v);
+      } else if (e.key === "Escape") {
+        this.flee();
+      } else {
+        audio.sfx("type");
+      }
+    });
+    this.root.querySelector(".term-hintbtn")!.addEventListener("click", () => {
+      this.exec("hint");
+      this.inputEl.focus();
+    });
+    const gui = this.root.querySelector(".term-gui");
+    if (gui && world) {
+      for (const [label, cmd] of world.guiButtons) {
+        const b = document.createElement("button");
+        b.className = "term-guibtn";
+        b.textContent = label;
+        b.addEventListener("click", () => {
+          this.inputEl.value = cmd;
+          this.inputEl.focus();
+          const cursor = cmd.includes('""')
+            ? cmd.indexOf('""') + 1
+            : cmd.length;
+          this.inputEl.setSelectionRange(cursor, cursor);
+          audio.sfx("click");
+        });
+        gui.appendChild(b);
+      }
+    }
+    this.renderSkills();
+  }
+
+  private renderSkills(): void {
+    const save = this.save!;
+    this.skillsEl.innerHTML = "";
+    if (!save.skills.length && !save.macros.length) return;
+    const label = document.createElement("span");
+    label.className = "term-guilabel";
+    label.textContent = "SKILLS:";
+    this.skillsEl.appendChild(label);
+    for (const s of save.skills) {
+      const b = document.createElement("button");
+      b.className = "term-skillbtn";
+      b.textContent = `⚡${s.name}`;
+      b.title = s.command;
+      b.addEventListener("click", () => {
+        this.exec(s.command, `skill:${s.name}`);
+        this.inputEl.focus();
+      });
+      this.skillsEl.appendChild(b);
+    }
+    for (const m of save.macros) {
+      const b = document.createElement("button");
+      b.className = "term-skillbtn macro";
+      b.textContent = `★${m.name}`;
+      b.title = m.commands.join(" → ");
+      b.addEventListener("click", () => {
+        for (const cmd of m.commands) {
+          this.exec(cmd, `macro:${m.name}`);
+          if (this.st?.done) break;
+        }
+        this.inputEl.focus();
+      });
+      this.skillsEl.appendChild(b);
+    }
+  }
+
+  private print(line: OutLine): void {
+    const el = document.createElement("div");
+    el.className = `tl tl-${line.kind}`;
+    el.textContent = line.text;
+    this.outEl.appendChild(el);
+    this.outEl.scrollTop = this.outEl.scrollHeight;
+  }
+
+  private exec(raw: string, via?: string): void {
+    const st = this.st;
+    if (!st || st.done) return;
+    if (raw.trim() === "clear") {
+      this.outEl.innerHTML = "";
+      return;
+    }
+    if (via) this.print({ kind: "sim", text: `[${via}] $ ${raw}` });
+    else this.print({ kind: "out", text: `$ ${raw}` });
+
+    // Rubber Duck power: the first hint of each fight is free-er than free
+    if (
+      raw.trim() === "hint" &&
+      hasPower(this.save!, "duck") &&
+      !this.freeHintUsed
+    ) {
+      this.freeHintUsed = true;
+      this.print({
+        kind: "hint",
+        text: "🦆 the rubber duck answers so the hint counter doesn't have to:",
+      });
+      const obj = currentObjective(st);
+      if (obj)
+        this.print({
+          kind: "hint",
+          text: `☆ ${obj.hints[Math.min(st.hintTier, obj.hints.length - 1)]}`,
+        });
+      return;
+    }
+
+    const { lines, events } = encounterCommand(st, raw);
+    let won = false;
+    for (const l of lines) this.print(l);
+    for (const ev of events) {
+      if (ev.type === "objectiveDone") audio.sfx("objective");
+      if (ev.type === "damage") this.pulse();
+      if (ev.type === "enemyAttack") {
+        this.totalHeartsLost++;
+        audio.sfx("attack");
+        this.root.classList.add("term-shake");
+        setTimeout(() => this.root.classList.remove("term-shake"), 300);
+      }
+      if (ev.type === "down") this.down();
+      if (ev.type === "win") won = true;
+    }
+    if (lines.some((l) => l.kind === "err")) audio.sfx("error");
+    this.refresh();
+    if (won) this.win();
+  }
+
+  private pulse(): void {
+    const el = this.root.querySelector(".term-portrait");
+    el?.classList.add("hitflash");
+    setTimeout(() => el?.classList.remove("hitflash"), 250);
+  }
+
+  private refresh(): void {
+    const st = this.st!;
+    this.hpEl.textContent =
+      "▰".repeat(Math.max(0, st.enemyHp)) + "▱".repeat(st.maxHp - st.enemyHp);
+    this.heartsEl.textContent =
+      "♥".repeat(Math.max(0, st.hearts)) + "♡".repeat(st.maxHearts - st.hearts);
+    const obj = currentObjective(st);
+    this.objEl.textContent = obj
+      ? `OBJECTIVE ${st.current + 1}/${st.maxHp}: ${obj.desc}`
+      : "— victory —";
+  }
+
+  private win(): void {
+    const st = this.st!;
+    audio.jingle("win");
+    for (const line of st.def.outro) this.print({ kind: "ok", text: line });
+    this.print({ kind: "ok", text: `+${st.xpEarned} XP` });
+    const done = this.root.querySelector(".term-inputrow")!;
+    done.innerHTML = `<button class="term-continue">CONTINUE ▸</button>`;
+    done.querySelector(".term-continue")!.addEventListener("click", () => {
+      this.close();
+      const result = { won: true, state: st };
+      this.onDone?.(result);
+    });
+    (done.querySelector(".term-continue") as HTMLButtonElement).focus();
+  }
+
+  private down(): void {
+    const st = this.st!;
+    audio.jingle("down");
+    this.print({
+      kind: "err",
+      text: `${st.def.enemy.name} wins this round… but losing is a lesson.`,
+    });
+    this.print({
+      kind: "sys",
+      text: "fresh hearts, same fight, no XP lost. again!",
+    });
+    const row = this.root.querySelector(".term-inputrow")!;
+    const btn = document.createElement("button");
+    btn.className = "term-continue";
+    btn.textContent = "RETRY ⟳";
+    row.prepend(btn);
+    this.inputEl.disabled = true;
+    btn.addEventListener("click", () => {
+      const heartsLostSoFar = this.totalHeartsLost;
+      this.st = retryEncounter(st);
+      this.totalHeartsLost = heartsLostSoFar;
+      this.build();
+      for (const line of this.st.def.intro)
+        this.print({ kind: "sys", text: line });
+      this.refresh();
+      this.inputEl.focus();
+    });
+    btn.focus();
+  }
+
+  private flee(): void {
+    if (!this.st || this.st.done) return;
+    this.close();
+    this.onDone?.({ won: false, state: this.st });
+  }
+
+  get heartsLost(): number {
+    return this.totalHeartsLost;
+  }
+}
