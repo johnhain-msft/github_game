@@ -28,6 +28,7 @@ export class Terminal {
   private outEl!: HTMLElement;
   private inputEl!: HTMLInputElement;
   private objEl!: HTMLElement;
+  private checkEl!: HTMLElement;
   private hpEl!: HTMLElement;
   private heartsEl!: HTMLElement;
   private skillsEl!: HTMLElement;
@@ -107,6 +108,7 @@ export class Terminal {
           <button class="term-retreat" title="retreat (ESC) — the gate stays, you keep your XP">RETREAT ⟵</button>
         </div>
         <div class="term-objective"></div>
+        <div class="term-check hidden"></div>
         <div class="term-out"></div>
         <div class="term-skills"></div>
         <div class="term-inputrow">
@@ -124,6 +126,7 @@ export class Terminal {
     pctx.drawImage(renderSprite(st.def.enemy.sprite), 0, 0);
     this.outEl = this.root.querySelector(".term-out")!;
     this.objEl = this.root.querySelector(".term-objective")!;
+    this.checkEl = this.root.querySelector(".term-check")!;
     this.hpEl = this.root.querySelector(".term-hp")!;
     this.heartsEl = this.root.querySelector(".term-hearts")!;
     this.skillsEl = this.root.querySelector(".term-skills")!;
@@ -275,6 +278,17 @@ export class Terminal {
     this.objEl.textContent = obj
       ? `OBJECTIVE ${st.current + 1}/${st.maxHp}: ${obj.desc}`
       : "— victory —";
+    // prompt duels show their ingredients openly — no guessing, no hint-dependence
+    const rubric = st.vms.copilot.rubric;
+    const isDuel = !!rubric && !!obj && /prompt/i.test(obj.desc);
+    this.checkEl.classList.toggle("hidden", !isDuel);
+    if (isDuel && rubric) {
+      this.checkEl.textContent =
+        "your prompt needs: " +
+        rubric.items
+          .map((i) => `${st.vms.copilot.lastHits.includes(i.key) ? "✓" : "○"} ${i.key}`)
+          .join("   ");
+    }
   }
 
   private win(): void {
@@ -325,6 +339,11 @@ export class Terminal {
       this.inputEl.focus();
     });
     btn.focus();
+  }
+
+  /** public so the app can route a global ESC here */
+  requestFlee(): void {
+    this.flee();
   }
 
   private flee(): void {

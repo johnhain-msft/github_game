@@ -9,7 +9,7 @@ import type { LevelData } from "../../engine/types";
 import { parseLevel } from "../../engine/tilemap";
 import { bfsPath } from "../../engine/physics";
 import { COMMONS_ENCOUNTERS, COMMONS_LEVELS } from "./commons";
-import { HUB_LEVELS } from "./hub";
+import { HUB_ENCOUNTERS, HUB_LEVELS } from "./hub";
 import { OCTOTOWER_ENCOUNTERS, OCTOTOWER_LEVELS } from "./octotower";
 import { VERSIONIA_ENCOUNTERS, VERSIONIA_LEVELS } from "./versionia";
 
@@ -110,9 +110,12 @@ export const ALL_LEVELS: Record<string, LevelData> = Object.fromEntries(
 );
 
 export const ALL_ENCOUNTERS: Record<string, EncounterDef> = Object.fromEntries(
-  [...VERSIONIA_ENCOUNTERS, ...OCTOTOWER_ENCOUNTERS, ...COMMONS_ENCOUNTERS].map(
-    (e) => [e.id, e],
-  ),
+  [
+    ...HUB_ENCOUNTERS,
+    ...VERSIONIA_ENCOUNTERS,
+    ...OCTOTOWER_ENCOUNTERS,
+    ...COMMONS_ENCOUNTERS,
+  ].map((e) => [e.id, e]),
 );
 
 /** bot sprite kinds the renderer knows — door targets the UI knows */

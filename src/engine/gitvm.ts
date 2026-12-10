@@ -8,6 +8,7 @@
 
 import { hashHex } from "./rng";
 import { L, type OutLine, type ShellEnv, err, out } from "./shell";
+import { nearest } from "./fuzzy";
 
 export interface Commit {
   id: string;
@@ -182,12 +183,16 @@ export class GitVM {
         return this.cmdPush(args.slice(1));
       case "pull":
         return this.cmdPull(env);
-      default:
+      default: {
+        const subs = ["init", "status", "add", "restore", "commit", "log", "diff", "branch", "switch", "checkout", "merge", "cherry-pick", "rebase", "remote", "push", "pull"];
+        const guess = nearest(sub, subs);
+        if (guess) return [L("hint", `git: '${sub}' — did you mean 'git ${guess}'?`)];
         return [
           err(
             `git: '${sub}' is not supported in this simulation — the lesson needs only what's taught here`,
           ),
         ];
+      }
     }
   }
 

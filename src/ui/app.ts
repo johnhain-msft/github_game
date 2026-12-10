@@ -38,6 +38,12 @@ import {
   WORLD_CLEAR,
 } from "../game/story";
 import {
+  MOM_NOTE,
+  RECRUITER_BRIEF,
+  RECRUITER_OPEN,
+  currentQuest,
+} from "../game/quests";
+import {
   ALL_ENCOUNTERS,
   ALL_LEVELS,
   WORLDS,
@@ -207,6 +213,7 @@ export class App {
     this.run = this.freshRun();
     this.run.startTime = performance.now();
     audio.play(data.music ?? "world");
+    if (id === "street") this.save.flags.q_street = true;
     if (data.intro && !this.save.flags[`intro_${id}`]) {
       this.save.flags[`intro_${id}`] = true;
       this.modals.dialogue(data.name, data.intro);
@@ -215,9 +222,18 @@ export class App {
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
-    if (this.terminal.isOpen) return;
     const k = e.key.toLowerCase();
-    if (down && this.modals.isOpen) return;
+    // key RELEASES must always land, or a key held when an overlay opens
+    // stays pressed forever and walks you straight back into the fight
+    if (!down) {
+      this.keys.delete(k);
+      return;
+    }
+    if (this.terminal.isOpen) {
+      if (k === "escape") this.terminal.requestFlee();
+      return;
+    }
+    if (this.modals.isOpen) return;
     if (down && !e.repeat) {
       if (k === "e" || k === "enter") this.interactPressed = true;
       if (k === "m") this.openMap();
@@ -235,8 +251,7 @@ export class App {
       ].includes(k)
     ) {
       e.preventDefault();
-      if (down) this.keys.add(k);
-      else this.keys.delete(k);
+      this.keys.add(k);
     }
   }
 
@@ -296,6 +311,7 @@ export class App {
         this.hearts,
         `${ALL_LEVELS[this.levelId].name}`,
       );
+      this.hud.setQuest(currentQuest(this.save));
     }
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -330,7 +346,21 @@ export class App {
         break;
       case "npc":
         audio.sfx("sign");
-        this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
+        if (ev.npc === "momnote") {
+          this.save.flags.q_note = true;
+          this.persist();
+          this.modals.dialogue("MOM'S NOTE", MOM_NOTE);
+        } else if (ev.npc === "recruiter") {
+          this.save.flags.q_recruiter = true;
+          this.persist();
+          if (!this.save.flags.q_drone)
+            this.modals.dialogue("RECRUITER BOT", RECRUITER_BRIEF);
+          else if (!Object.keys(this.save.trophies).length)
+            this.modals.dialogue("RECRUITER BOT", RECRUITER_OPEN);
+          else this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
+        } else {
+          this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
+        }
         break;
       case "door":
         audio.sfx("door");
@@ -342,6 +372,7 @@ export class App {
         break;
       case "mirror":
         audio.sfx("sign");
+        this.save.flags.q_mirror = true;
         this.modals.wardrobe(this.save, () => this.persist());
         break;
       case "shelf":
@@ -386,6 +417,7 @@ export class App {
     if (this.terminal.isOpen || this.modals.isOpen) return;
     const def = ALL_ENCOUNTERS[encounterId];
     if (!def || !this.sim) return;
+    this.keys.clear(); // drop held movement — walking in mustn't mean walking back in
     this.terminal.open(def, maxHearts(this.save), this.save, (result) => {
       this.encounterDone(result.won, result.state, entityIndex);
     });
@@ -404,6 +436,11 @@ export class App {
       retreatFromGate(sim, entityIndex);
       audio.play(ALL_LEVELS[this.levelId].music ?? "world");
       return;
+    }
+    if (st.def.id === "tr-drone" && !this.save.flags.q_drone) {
+      this.save.flags.q_drone = true;
+      this.save.coins += 10;
+      this.toast('the Recruiter wires you 10 coins — "for coffee. or courage."');
     }
     const before = levelForXp(this.save.xp);
     this.save.xp += st.xpEarned;

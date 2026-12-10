@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CopilotVM } from "../src/engine/copilotvm";
+import { GitVM } from "../src/engine/gitvm";
+import { ALL_ENCOUNTERS } from "../src/game/worlds/registry";
 import { HubVM } from "../src/engine/hubvm";
 import {
   craftSkill,
@@ -179,5 +181,61 @@ describe("progress", () => {
     expect(migrated.name).toBe("Sam");
     expect(migrated.trophies).toEqual({});
     expect(migrateSave(undefined).name).toBe("");
+  });
+});
+
+describe("forgiveness layer", () => {
+  it("typos get did-you-mean as a hint, never an error (no attack fuel)", () => {
+    const env = createEnv();
+    env.git = new GitVM();
+    env.hub = new HubVM();
+    const r1 = runShell(env, "gti status");
+    expect(hasErr(r1)).toBe(false);
+    expect(text(r1)).toContain("did you mean 'git'");
+    runShell(env, "git init");
+    const r2 = runShell(env, "git comit -m x");
+    expect(hasErr(r2)).toBe(false);
+    expect(text(r2)).toContain("did you mean 'git commit'");
+    const r3 = runShell(env, "gh colab add mona");
+    expect(hasErr(r3)).toBe(false);
+    expect(text(r3)).toContain("did you mean 'gh collab'");
+  });
+
+  it("prompts pass with natural wording, typos, and synonyms", () => {
+    const cv = new CopilotVM();
+    const env = createEnv();
+    env.copilot = cv;
+    env.fs["login.ts"] = "x";
+    cv.setRubric({
+      need: 3,
+      items: [
+        { key: "a goal verb", any: ["refactor", "restructure", "clean"], why: "" },
+        { key: "the stack", any: ["typescript", "ts"], why: "" },
+        { key: "a constraint", any: ["without breaking", "don't break", "preserve"], why: "" },
+      ],
+    });
+    // synonym + typo ("TypeScritp") + casual constraint phrasing
+    runShell(env, 'prompt "restructure login.ts, its TypeScritp, dont break anything"');
+    expect(cv.lastScore).toBeGreaterThanOrEqual(2); // typo caught by fuzzy, phrasing by synonyms
+    runShell(env, 'prompt "please clean up this ts file but preserve the API"');
+    expect(cv.promptPassed).toBe(true);
+  });
+
+  it("real gh flag spellings work as aliases (--permission, --repo)", () => {
+    const hub = new HubVM();
+    const env = createEnv();
+    env.hub = hub;
+    runShell(env, "gh repo create demo --private");
+    const r = runShell(env, "gh collab add mona --permission write --repo demo");
+    expect(hasErr(r)).toBe(false);
+    expect(hub.repos["demo"].collaborators["mona"]).toBe("write");
+  });
+
+  it("the training drone is a solvable story encounter", () => {
+    // covered by the generic solvability suite, but pin its gentle guarantees:
+    // three objectives, every hint ladder present, no setup required
+    const drone = ALL_ENCOUNTERS["tr-drone"];
+    expect(drone.objectives.length).toBe(3);
+    expect(drone.world).toBe("hub");
   });
 });

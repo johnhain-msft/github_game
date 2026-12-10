@@ -66,12 +66,12 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
         items: [
           {
             key: "a goal verb",
-            any: ["refactor", "simplify", "clean up", "split"],
+            any: ["refactor", "simplify", "clean up", "split", "rework", "restructure", "improve", "tidy", "rewrite", "modernize", "break up", "modularize", "decompose", "extract", "organize", "clean"],
             why: "lead with the action you want taken",
           },
           {
             key: "the stack",
-            any: ["typescript", "ts"],
+            any: ["typescript", "ts", "type script", "javascript"],
             why: "name the language/framework so the answer compiles",
           },
           {
@@ -82,6 +82,12 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
               "behavior",
               "api",
               "same signature",
+              "without breaking", "don't break", "do not break", "no breaking", "preserve", "maintain", "keep it working", "stay compatible", "backward", "compatible", "tests still pass", "public api", "behaviour", "same output",
+              "not change",
+              "no regressions",
+              "still works",
+              "keep working",
+              "break nothing",
             ],
             why: "say what must NOT change — that's what makes it safe",
           },
@@ -147,12 +153,12 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
         items: [
           {
             key: "a goal verb",
-            any: ["explain", "document", "find"],
+            any: ["explain", "document", "find", "describe", "tell me", "what does", "what is", "why", "walk me", "clarify", "figure out", "understand"],
             why: "what should it do with the file?",
           },
           {
             key: "the target",
-            any: ["billing", "charge", "markup"],
+            any: ["billing", "charge", "markup", "1.3", "fee", "multiplier", "price", "cents", "cost"],
             why: "point at the code you mean",
           },
         ],
@@ -239,17 +245,17 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
         items: [
           {
             key: "a goal verb",
-            any: ["harden", "fix", "handle", "guard"],
+            any: ["harden", "fix", "handle", "guard", "protect", "defend", "validate", "sanitize", "make safe", "robust", "catch", "wrap", "try"],
             why: "say what to do about the crash",
           },
           {
             key: "the failure",
-            any: ["bad input", "invalid", "crash", "error"],
+            any: ["bad input", "invalid", "crash", "error", "throws", "malformed", "garbage", "unexpected", "edge case", "fails", "failure", "breaks", "bad json", "not json", "empty"],
             why: "name the failure you're defending against",
           },
           {
             key: "a quality bar",
-            any: ["test", "tests", "typescript", "no any"],
+            any: ["test", "tests", "typescript", "no any", "typed", "coverage", "assert", "unit test", "spec", "proof", "verify"],
             why: "demand proof — tests or types",
           },
         ],

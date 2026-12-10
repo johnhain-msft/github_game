@@ -119,6 +119,21 @@ body {
   border-color: var(--blue);
   color: var(--blue);
 }
+.hud-quest {
+  position: absolute;
+  top: 34px;
+  left: 10px;
+  color: var(--gold);
+  font-size: 12px;
+  letter-spacing: 1px;
+  background: #0d1117cc;
+  border: 1px solid #e3b34155;
+  padding: 3px 10px;
+  animation: slidein 0.3s ease-out;
+}
+.hud-quest.hidden {
+  display: none;
+}
 
 /* ---------- title ---------- */
 #title-screen {
@@ -272,6 +287,17 @@ body {
 .term-retreat:hover {
   border-color: var(--red);
   color: var(--red);
+}
+.term-check {
+  background: var(--panel2);
+  border-left: 3px solid var(--cyan);
+  color: var(--cyan);
+  padding: 4px 8px;
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+.term-check.hidden {
+  display: none;
 }
 .term-objective {
   background: var(--panel2);

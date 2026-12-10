@@ -3,7 +3,64 @@
  * and the player's childhood bedroom (trophy shelf, skill bench, the move-out box).
  */
 
+import type { EncounterDef } from "../../engine/encounter";
 import type { LevelData } from "../../engine/types";
+import { ENEMIES } from "../enemies";
+import { ran } from "./helpers";
+
+/** The practice bout — onboarding as story. Gentle, diegetic, skippable. */
+export const HUB_ENCOUNTERS: EncounterDef[] = [
+  {
+    id: "tr-drone",
+    world: "hub",
+    enemy: ENEMIES.drone,
+    intro: [
+      "The drone's one working eye flickers on. A faded label: PROPERTY OF OCTO TOWER — RETIRED.",
+      'TR-41N-R: "WELCOME, APPLICANT. THIS IS COMBAT. COMBAT IS TYPING."',
+      "Objectives appear in the gold banner above. Type a command, press Enter, read what comes back.",
+      "The RETREAT button (top right, or ESC) always works. Hints are always free.",
+    ],
+    objectives: [
+      {
+        id: "greet",
+        desc: 'Say something — anything: echo "hello"',
+        check: (v) => ran(v, "echo"),
+        hints: [
+          'type exactly: echo "hello" — then press Enter.',
+          "whatever you write after echo gets repeated back. Go on, insult it.",
+        ],
+        teach: "that's the whole loop: read the objective → type → read the reply.",
+        xp: 10,
+      },
+      {
+        id: "manual",
+        desc: "Ask for the field manual: help",
+        check: (v) => ran(v, "help"),
+        hints: ["literally type: help"],
+        teach: "help lists your tools. And 'hint' is ALWAYS free — enemies never profit from you learning.",
+        xp: 10,
+      },
+      {
+        id: "arm",
+        desc: "Arm your first weapon — a repository: git init",
+        check: (v) => v.git.initialized,
+        hints: [
+          "fights are won with real git and gh commands against a real (simulated) repo.",
+          "type: git init",
+        ],
+        teach: "that command is real. Everything you type in a fight works at a real terminal too.",
+        credit: ["git init"],
+        xp: 15,
+      },
+    ],
+    outro: [
+      'TR-41N-R: "ASSESSMENT: ADEQUATE. DISTRICTS UNLOCKED. (IN YOUR HEART. THE DOORS WERE NEVER LOCKED.)"',
+      '"RETIREE TIP: the Syndicate HATES the hint command. Use it constantly. It costs nothing."',
+      "The drone powers down, satisfied. Across the street, the Recruiter Bot nods.",
+    ],
+    solution: ['echo "hello"', "help", "git init"],
+  },
+];
 
 export const HUB_LEVELS: LevelData[] = [
   {
@@ -22,7 +79,7 @@ export const HUB_LEVELS: LevelData[] = [
       "#..,,.....|....,,...|.......,,|.........|,...#",
       "#,..........,,..........,,...........,,......#",
       "#.s......,P..........,,..........,,..........#",
-      "#....,,...........,,m.........n,.........o,,.#",
+      "#....,,...........,,m.........n,.q.......o,,.#",
       "#.,,&.........,,...........,,..........,,....#",
       "#..........,,..........,,...........,&.......#",
       "#......o,,.......**.,,....o.....,,.........&.#",
@@ -52,6 +109,7 @@ export const HUB_LEVELS: LevelData[] = [
       },
       o: { kind: "coin" },
       m: { kind: "shop" },
+      q: { kind: "encounter", encounterId: "tr-drone" },
       s: {
         kind: "sign",
         text: [
@@ -90,12 +148,13 @@ export const HUB_LEVELS: LevelData[] = [
       "#..P...,.......,.....D.#",
       "#..........,...........#",
       "#.####............,....#",
-      "#.####....,............#",
+      "#.####z...,............#",
       "#.####.................#",
       "########################",
     ],
     legend: {
       D: { kind: "door", target: "street", label: "DEVTOWN STREET" },
+      z: { kind: "npc", npc: "momnote", text: ["(the app narrates this note)"] },
       M: { kind: "mirror" },
       t: { kind: "shelf" },
       k: { kind: "door", target: "bench", label: "SKILL BENCH" },

@@ -3,6 +3,13 @@
 import type { EnemyDef } from "../engine/encounter";
 
 export const ENEMIES: Record<string, EnemyDef> = {
+  drone: {
+    id: "drone",
+    name: "TR-41N-R",
+    sprite: "camby",
+    taunt: "TRAINING MODE ENGAGED. DO NOT BE ALARMED. ALARM IS SCHEDULED LATER.",
+    attack: "bonks you gently with a foam dart!",
+  },
   untracked: {
     id: "untracked",
     name: "The Untracked",

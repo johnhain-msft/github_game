@@ -6,6 +6,7 @@
  */
 
 import { L, type OutLine, type ShellEnv, err, out, stripQuotes } from "./shell";
+import { phraseMatches } from "./fuzzy";
 
 export interface RubricItem {
   key: string;
@@ -181,12 +182,11 @@ export class CopilotVM {
           ),
         ];
     }
-    const low = text.toLowerCase();
     const hits: string[] = [];
     const misses: RubricItem[] = [];
     for (const item of r.items) {
-      if (item.any.some((a) => low.includes(a.toLowerCase())))
-        hits.push(item.key);
+      // lenient: substrings, typos within edit distance 1, loose punctuation
+      if (item.any.some((a) => phraseMatches(text, a))) hits.push(item.key);
       else misses.push(item);
     }
     this.lastScore = hits.length;

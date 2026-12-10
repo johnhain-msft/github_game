@@ -81,7 +81,7 @@ export interface EncounterState {
   downed: boolean;
 }
 
-export const ERRORS_PER_ATTACK = 2;
+export const ERRORS_PER_ATTACK = 3;
 
 export function createVMs(): VMs {
   return {
@@ -179,12 +179,13 @@ export function encounterCommand(st: EncounterState, raw: string): EncTurn {
         st.downed = true;
         events.push({ type: "down" });
       } else {
-        lines.push(
-          L(
-            "hint",
-            "☆ stuck? the 'hint' command is free — no enemy gets to punish learning.",
-          ),
-        );
+        // the blow knocks a hint LOOSE — struggling players get help, free
+        const o = currentObjective(st);
+        if (o) {
+          const tier = Math.min(st.hintTier, o.hints.length - 1);
+          st.hintTier++;
+          lines.push(L("hint", `☆ the impact shakes something loose: ${o.hints[tier]}`));
+        }
       }
     }
   }

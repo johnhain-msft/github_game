@@ -6,6 +6,7 @@
 import type { GitVM } from "./gitvm";
 import type { HubVM } from "./hubvm";
 import type { CopilotVM } from "./copilotvm";
+import { nearest } from "./fuzzy";
 
 export type OutKind = "out" | "err" | "ok" | "sim" | "hint" | "sys";
 export interface OutLine {
@@ -80,7 +81,7 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
   }
 
   const toks = tokenize(trimmed);
-  const cmd = toks[0];
+  const cmd = toks[0].toLowerCase();
   const rest = toks.slice(1);
 
   switch (cmd) {
@@ -137,8 +138,14 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
     case "/fix":
       if (!env.copilot) return [err(`${cmd}: not available in this encounter`)];
       return env.copilot.run(toks, env);
-    default:
+    default: {
+      // typos are met with a suggestion, not a punishment — the enemy never
+      // profits from a misspelling (hint lines don't feed the error streak)
+      const known = ["git", "gh", "ls", "cat", "echo", "touch", "rm", "pwd", "help", "hint", "clear", "prompt", "context", "instructions"];
+      const guess = nearest(cmd, known);
+      if (guess) return [L("hint", `'${cmd}' isn't a command — did you mean '${guess}'?`)];
       return [err(`${cmd}: command not found — try 'help'`)];
+    }
   }
 }
 

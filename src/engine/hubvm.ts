@@ -6,6 +6,7 @@
  */
 
 import { L, type OutLine, type ShellEnv, err, out } from "./shell";
+import { nearest } from "./fuzzy";
 
 export type Role = "read" | "triage" | "write" | "maintain" | "admin";
 
@@ -89,7 +90,13 @@ export class HubVM {
     return i !== -1 ? args[i + 1] : undefined;
   }
 
-  run(args: string[], _env: ShellEnv): OutLine[] {
+  run(rawArgs: string[], _env: ShellEnv): OutLine[] {
+    // forgiving flag aliases: the real gh spellings work too
+    const args = rawArgs.map((a) => {
+      if (a === "--permission") return "--role";
+      if (a === "--repo") return "-R";
+      return a;
+    });
     const [group, action] = args;
     switch (group) {
       case "repo":
@@ -108,12 +115,16 @@ export class HubVM {
         return this.securityCmd(action, args.slice(2));
       case "auth":
         return [out("✓ Logged in to github.local account dev (sim)")];
-      default:
+      default: {
+        const groups = ["repo", "collab", "team", "protect", "issue", "pr", "security", "auth", "copilot"];
+        const guess = group ? nearest(group, groups) : null;
+        if (guess) return [L("hint", `gh: '${group}' — did you mean 'gh ${guess}'?`)];
         return [
           err(
             `gh: unknown command '${group ?? ""}' — this simulation covers repo, collab, team, protect, issue, pr, security`,
           ),
         ];
+      }
     }
   }
 

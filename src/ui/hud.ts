@@ -17,6 +17,7 @@ export class Hud {
   private coinsEl!: HTMLElement;
   private whereEl!: HTMLElement;
   private soundBtn!: HTMLButtonElement;
+  private questEl!: HTMLElement;
 
   constructor(parent: HTMLElement, onMap: () => void, onHelp: () => void) {
     this.root = document.createElement("div");
@@ -27,6 +28,7 @@ export class Hud {
       <span class="hud-xp"><span class="hud-xpfill"></span><span class="hud-xptext"></span></span>
       <span class="hud-coins"></span>
       <span class="hud-where"></span>
+      <span class="hud-quest hidden"></span>
       <span class="hud-right">
         <button class="hud-btn hud-help" title="how to play">?</button>
         <button class="hud-btn hud-map" title="travel (M)">MAP</button>
@@ -40,6 +42,7 @@ export class Hud {
     this.coinsEl = this.root.querySelector(".hud-coins")!;
     this.whereEl = this.root.querySelector(".hud-where")!;
     this.soundBtn = this.root.querySelector(".hud-sound")!;
+    this.questEl = this.root.querySelector(".hud-quest")!;
     this.root.querySelector(".hud-map")!.addEventListener("click", onMap);
     this.root.querySelector(".hud-help")!.addEventListener("click", onHelp);
     this.soundBtn.addEventListener("click", () => {
@@ -51,6 +54,11 @@ export class Hud {
 
   private syncSound(): void {
     this.soundBtn.textContent = audio.isMuted ? "🔇" : "🔊";
+  }
+
+  setQuest(text: string | null): void {
+    this.questEl.classList.toggle("hidden", !text);
+    this.questEl.textContent = text ? `⭑ ${text}` : "";
   }
 
   update(save: SaveData, hearts: number, where: string): void {

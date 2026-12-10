@@ -351,8 +351,8 @@ export function retreatFromGate(sim: Sim, index: number): void {
   const gy = e.ty * TILE + TILE / 2;
   const dx = sim.player.pos.x - gx;
   const dy = sim.player.pos.y - gy;
-  if (Math.abs(dx) >= Math.abs(dy)) sim.player.pos.x += Math.sign(dx || 1) * 10;
-  else sim.player.pos.y += Math.sign(dy) * 10;
+  if (Math.abs(dx) >= Math.abs(dy)) sim.player.pos.x += Math.sign(dx || 1) * 22;
+  else sim.player.pos.y += Math.sign(dy) * 22;
 }
 
 /**
