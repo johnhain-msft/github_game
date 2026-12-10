@@ -1,0 +1,216 @@
+/**
+ * Encounter runtime — terminal combat. An encounter is a sequence of objectives,
+ * each validated against the simulated VMs after every command. Completing an
+ * objective damages the enemy; repeated errors let the enemy strike. Headless:
+ * `playEncounter` lets tests prove every lesson is solvable by its solution script.
+ */
+
+import { CopilotVM } from "./copilotvm";
+import { GitVM } from "./gitvm";
+import { HubVM } from "./hubvm";
+import { L, type OutLine, type ShellEnv, createEnv, runShell } from "./shell";
+
+export interface VMs {
+  env: ShellEnv;
+  git: GitVM;
+  hub: HubVM;
+  copilot: CopilotVM;
+}
+
+export interface Objective {
+  id: string;
+  /** shown in the objective banner */
+  desc: string;
+  check: (vms: VMs) => boolean;
+  /** tiered hints, gentlest first; the last one basically gives the command */
+  hints: string[];
+  /** shown once on completion — the teaching beat */
+  teach?: string;
+  /** mastery counters credited on completion, e.g. ["git commit"] */
+  credit?: string[];
+  /** world reaction when this objective completes (e.g. a teammate pushes) */
+  onDone?: (vms: VMs) => void;
+  xp: number;
+}
+
+export interface EnemyDef {
+  id: string;
+  name: string;
+  sprite: string;
+  taunt: string;
+  /** attack flavor line */
+  attack: string;
+}
+
+export interface EncounterDef {
+  id: string;
+  world: string;
+  enemy: EnemyDef;
+  intro: string[];
+  /** seed the VMs/filesystem before the fight */
+  setup?: (vms: VMs) => void;
+  objectives: Objective[];
+  outro: string[];
+  /** proof-of-solvability: commands that must clear every objective (asserted in tests) */
+  solution: string[];
+}
+
+export type EncEvent =
+  | { type: "damage"; hp: number; maxHp: number }
+  | { type: "enemyAttack"; hearts: number }
+  | { type: "objectiveDone"; index: number; xp: number }
+  | { type: "win"; xp: number }
+  | { type: "down" };
+
+export interface EncounterState {
+  def: EncounterDef;
+  vms: VMs;
+  current: number;
+  enemyHp: number;
+  maxHp: number;
+  hearts: number;
+  maxHearts: number;
+  errStreak: number;
+  hintTier: number;
+  hintsUsed: number;
+  commandCount: number;
+  transcript: string[];
+  creditEarned: string[];
+  xpEarned: number;
+  done: boolean;
+  downed: boolean;
+}
+
+export const ERRORS_PER_ATTACK = 2;
+
+export function createVMs(): VMs {
+  return {
+    env: createEnv(),
+    git: new GitVM(),
+    hub: new HubVM(),
+    copilot: new CopilotVM(),
+  };
+}
+
+export function startEncounter(
+  def: EncounterDef,
+  hearts: number,
+): EncounterState {
+  const vms = createVMs();
+  vms.env.git = vms.git;
+  vms.env.hub = vms.hub;
+  vms.env.copilot = vms.copilot;
+  def.setup?.(vms);
+  return {
+    def,
+    vms,
+    current: 0,
+    enemyHp: def.objectives.length,
+    maxHp: def.objectives.length,
+    hearts,
+    maxHearts: hearts,
+    errStreak: 0,
+    hintTier: 0,
+    hintsUsed: 0,
+    commandCount: 0,
+    transcript: [],
+    creditEarned: [],
+    xpEarned: 0,
+    done: false,
+    downed: false,
+  };
+}
+
+export function currentObjective(st: EncounterState): Objective | null {
+  return st.def.objectives[st.current] ?? null;
+}
+
+export interface EncTurn {
+  lines: OutLine[];
+  events: EncEvent[];
+}
+
+export function encounterCommand(st: EncounterState, raw: string): EncTurn {
+  const events: EncEvent[] = [];
+  const trimmed = raw.trim();
+  if (!trimmed || st.done || st.downed) return { lines: [], events };
+  st.transcript.push(`$ ${trimmed}`);
+  st.commandCount++;
+
+  // hint is a game command, free of enemy attention
+  if (trimmed === "hint") {
+    const obj = currentObjective(st);
+    if (!obj) return { lines: [], events };
+    const tier = Math.min(st.hintTier, obj.hints.length - 1);
+    st.hintTier++;
+    st.hintsUsed++;
+    return { lines: [L("hint", `☆ ${obj.hints[tier]}`)], events };
+  }
+
+  const lines = runShell(st.vms.env, trimmed);
+  const hadError = lines.some((l) => l.kind === "err");
+
+  // evaluate the current objective (and any that became true in the same action)
+  let progressed = false;
+  let obj = currentObjective(st);
+  while (obj && obj.check(st.vms)) {
+    progressed = true;
+    st.enemyHp--;
+    st.xpEarned += obj.xp;
+    if (obj.credit) st.creditEarned.push(...obj.credit);
+    events.push({ type: "objectiveDone", index: st.current, xp: obj.xp });
+    events.push({ type: "damage", hp: st.enemyHp, maxHp: st.maxHp });
+    if (obj.teach) lines.push(L("sys", `» ${obj.teach}`));
+    obj.onDone?.(st.vms);
+    st.current++;
+    st.hintTier = 0;
+    st.errStreak = 0;
+    obj = currentObjective(st);
+  }
+
+  if (!progressed && hadError) {
+    st.errStreak++;
+    if (st.errStreak >= ERRORS_PER_ATTACK) {
+      st.errStreak = 0;
+      st.hearts--;
+      events.push({ type: "enemyAttack", hearts: st.hearts });
+      lines.push(L("err", `⚡ ${st.def.enemy.name}: ${st.def.enemy.attack}`));
+      if (st.hearts <= 0) {
+        st.downed = true;
+        events.push({ type: "down" });
+      } else {
+        lines.push(
+          L(
+            "hint",
+            "☆ stuck? the 'hint' command is free — no enemy gets to punish learning.",
+          ),
+        );
+      }
+    }
+  }
+
+  if (st.current >= st.def.objectives.length && !st.done) {
+    st.done = true;
+    events.push({ type: "win", xp: st.xpEarned });
+  }
+  return { lines, events };
+}
+
+/** Retry after a knock-down: same setup, full hearts, XP/transcript kept out (fresh run). */
+export function retryEncounter(st: EncounterState): EncounterState {
+  return startEncounter(st.def, st.maxHearts);
+}
+
+/** Headless solvability proof: run the solution script, return the final state. */
+export function playEncounter(
+  def: EncounterDef,
+  commands: string[],
+  hearts = 3,
+): EncounterState {
+  const st = startEncounter(def, hearts);
+  for (const c of commands) {
+    encounterCommand(st, c);
+    if (st.done) break;
+  }
+  return st;
+}
