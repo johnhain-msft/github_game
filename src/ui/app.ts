@@ -496,6 +496,10 @@ export class App {
       },
       sim: () => this.sim,
       validate: () => validateContent(),
+      currentEncounter: () => this.terminal.defId,
+      solutions: Object.fromEntries(
+        Object.entries(ALL_ENCOUNTERS).map(([k, v]) => [k, v.solution]),
+      ),
       autoWin: (encounterId: string) => {
         const def = ALL_ENCOUNTERS[encounterId];
         const st = playEncounter(def, def.solution);

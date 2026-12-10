@@ -48,6 +48,11 @@ export class Terminal {
     return !this.root.classList.contains("hidden");
   }
 
+  /** debug/playtest handle: id of the encounter currently on screen */
+  get defId(): string | null {
+    return this.isOpen ? (this.st?.def.id ?? null) : null;
+  }
+
   open(
     def: EncounterDef,
     hearts: number,
@@ -276,13 +281,18 @@ export class Terminal {
     for (const line of st.def.outro) this.print({ kind: "ok", text: line });
     this.print({ kind: "ok", text: `+${st.xpEarned} XP` });
     const done = this.root.querySelector(".term-inputrow")!;
-    done.innerHTML = `<button class="term-continue">CONTINUE ▸</button>`;
-    done.querySelector(".term-continue")!.addEventListener("click", () => {
+    done.innerHTML = `<button class="term-continue" disabled>CONTINUE ▸</button>`;
+    const btn = done.querySelector(".term-continue") as HTMLButtonElement;
+    btn.addEventListener("click", () => {
       this.close();
-      const result = { won: true, state: st };
-      this.onDone?.(result);
+      this.onDone?.({ won: true, state: st });
     });
-    (done.querySelector(".term-continue") as HTMLButtonElement).focus();
+    // the Enter that landed the winning command must not also dismiss this panel:
+    // enable + focus only after the keystroke has fully settled
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.focus();
+    }, 350);
   }
 
   private down(): void {

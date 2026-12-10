@@ -105,26 +105,36 @@ export const BACKDROPS: Record<string, Painter> = {
   },
   bedroom(ctx, w, h) {
     rect(ctx, "#2d2436", 0, 0, w, h);
-    rect(ctx, "#1f1a28", 0, h - 40, w, 40); // floor shadow
-    // window with the city outside
-    rect(ctx, "#0d1117", 40, 30, 70, 50);
-    rect(ctx, "#0b1d3a", 44, 34, 62, 42);
-    skyline(ctx, 106, 76, 31, "#0d1117", "#e3b341");
-    rect(ctx, "#6e4a2f", 36, 26, 4, 58);
-    rect(ctx, "#6e4a2f", 110, 26, 4, 58);
+    rect(ctx, "#241d2e", 0, 0, w, 24); // ceiling shadow
+    rect(ctx, "#1f1a28", 0, h - 36, w, 36); // floor shadow
+    // window with the city outside (buildings drawn inside the frame only)
+    rect(ctx, "#6e4a2f", 56, 96, 112, 8);
+    rect(ctx, "#6e4a2f", 56, 96, 6, 86);
+    rect(ctx, "#6e4a2f", 162, 96, 6, 86);
+    rect(ctx, "#6e4a2f", 56, 176, 112, 6);
+    rect(ctx, "#0b1d3a", 62, 104, 100, 72);
+    for (let i = 0; i < 6; i++) {
+      const bw = 10 + hx(31, i, 10);
+      const bh = 18 + hx(33, i, 30);
+      const x = 66 + i * 16;
+      rect(ctx, "#0d1117", x, 176 - bh, bw, bh);
+      if (hx(35, i, 10) > 4) rect(ctx, "#e3b341", x + 2, 182 - bh, 2, 3);
+    }
+    rect(ctx, "#e3b341", 148, 112, 7, 7); // moon in the window
     // posters
-    rect(ctx, "#163a5f", 180, 36, 40, 28);
-    rect(ctx, "#58a6ff", 186, 42, 28, 4);
-    rect(ctx, "#58a6ff", 186, 50, 20, 3);
-    rect(ctx, "#3a2a4d", 250, 30, 34, 44);
-    rect(ctx, "#bc8cff", 256, 38, 22, 3);
-    rect(ctx, "#bc8cff", 256, 46, 22, 3);
-    rect(ctx, "#bc8cff", 256, 54, 14, 3);
-    // moving boxes
-    rect(ctx, "#8a6a44", 330, h - 86, 36, 26);
-    rect(ctx, "#a8824f", 330, h - 86, 36, 6);
-    rect(ctx, "#8a6a44", 352, h - 108, 28, 22);
-    rect(ctx, "#a8824f", 352, h - 108, 28, 5);
+    rect(ctx, "#163a5f", 210, 104, 46, 32);
+    rect(ctx, "#58a6ff", 216, 110, 32, 4);
+    rect(ctx, "#58a6ff", 216, 118, 24, 3);
+    rect(ctx, "#3a2a4d", 280, 98, 38, 48);
+    rect(ctx, "#bc8cff", 286, 106, 26, 3);
+    rect(ctx, "#bc8cff", 286, 114, 26, 3);
+    rect(ctx, "#bc8cff", 286, 122, 16, 3);
+    // moving boxes stacked by the wall, on the floor line
+    rect(ctx, "#8a6a44", 356, h - 62, 40, 28);
+    rect(ctx, "#a8824f", 356, h - 62, 40, 6);
+    rect(ctx, "#8a6a44", 380, h - 86, 30, 24);
+    rect(ctx, "#a8824f", 380, h - 86, 30, 5);
+    rect(ctx, "#f0f6fc", 362, h - 52, 18, 4); // packing label
   },
   versionia(ctx, w, h) {
     sky(ctx, w, h, "#101b2e", "#15233b");
