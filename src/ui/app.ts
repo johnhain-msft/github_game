@@ -1,23 +1,34 @@
 /**
- * App orchestrator: scenes (title → intro → levels), the fixed-timestep loop,
- * event routing, progression, trophies, and the debug handles that make
- * automated playtesting possible (window.__app / window.__game).
+ * App orchestrator: scenes (title → intro → the town and districts), the
+ * fixed-timestep loop, event routing, progression + rewards, trophies, and the
+ * debug handles that make automated playtesting possible (window.__app / __game).
  */
 
-import { DT, blockAtGate, createSim, step, type Sim } from "../engine/physics";
-import { parseLevel } from "../engine/tilemap";
-import { IDLE_INPUT, type InputSample, type StepEvent } from "../engine/types";
+import { playEncounter, type EncounterState } from "../engine/encounter";
 import {
+  DT,
+  clearGate,
+  createSim,
+  retreatFromGate,
+  step,
+  type Sim,
+} from "../engine/physics";
+import {
+  POWERS,
   gradeRun,
   guiReady,
+  hasPower,
   levelForXp,
   maxHearts,
-  POWERS,
+  noteMastery,
+  unlockCosmetic,
+  unlockDecor,
   type SaveData,
   type TrophyData,
-  noteMastery,
 } from "../engine/progress";
-import { playEncounter, type EncounterState } from "../engine/encounter";
+import { parseLevel } from "../engine/tilemap";
+import { IDLE_INPUT, type InputSample, type StepEvent } from "../engine/types";
+import { cosmeticById, rewardsForLevel } from "../game/rewards";
 import { loadSave, persistSave, wipeSave } from "../game/state";
 import {
   ACTIONS_LOCKED,
@@ -47,6 +58,12 @@ interface RunStats {
   lessons: Set<string>;
 }
 
+function levelSeed(id: string): number {
+  let h = 0;
+  for (const ch of id) h = (h * 131 + ch.charCodeAt(0)) >>> 0;
+  return h || 1;
+}
+
 export class App {
   save: SaveData;
   private canvas: HTMLCanvasElement;
@@ -54,7 +71,6 @@ export class App {
   private sim: Sim | null = null;
   private cam: Camera = { x: 0, y: 0 };
   private keys = new Set<string>();
-  private jumpPressed = false;
   private interactPressed = false;
   private terminal: Terminal;
   private modals: Modals;
@@ -89,6 +105,8 @@ export class App {
     );
     this.terminal = new Terminal(stage);
     this.modals = new Modals(stage);
+    this.modals.decorateCb = () =>
+      this.modals.decorate(this.save, () => this.persist());
     this.toastEl = document.createElement("div");
     this.toastEl.id = "toasts";
     stage.appendChild(this.toastEl);
@@ -128,7 +146,7 @@ export class App {
         <div class="title-sub">an 8-bit quest through git, GitHub &amp; Copilot</div>
         <div class="title-story">rogue AIs took the marketplace. a junior dev takes it back.</div>
         <button class="title-btn">▸ PUSH TO START ◂</button>
-        <div class="title-hint">A/D move · W/space jump · E interact · M map</div>
+        <div class="title-hint">WASD/arrows walk · E talk &amp; use · M map</div>
         <div class="title-reset"><button class="title-wipe">reset save</button></div>
       </div>`;
     this.titleEl
@@ -165,8 +183,19 @@ export class App {
     }
     this.levelId = id;
     const parsed = parseLevel(data);
-    this.sim = createSim(parsed, this.save.clearedGates[id] ?? []);
-    this.cam = { x: 0, y: 0 };
+    this.sim = createSim(
+      parsed,
+      this.save.clearedGates[id] ?? [],
+      levelSeed(id),
+      {
+        speedMul: hasPower(this.save, "dash") ? 1.15 : 1,
+        magnet: hasPower(this.save, "magnet"),
+      },
+    );
+    this.cam = {
+      x: this.sim.player.pos.x - VIEW_W / 2,
+      y: this.sim.player.pos.y - VIEW_H / 2,
+    };
     this.hearts = maxHearts(this.save);
     this.run = this.freshRun();
     this.run.startTime = performance.now();
@@ -183,7 +212,6 @@ export class App {
     const k = e.key.toLowerCase();
     if (down && this.modals.isOpen) return;
     if (down && !e.repeat) {
-      if (k === "w" || k === "arrowup" || k === " ") this.jumpPressed = true;
       if (k === "e" || k === "enter") this.interactPressed = true;
       if (k === "m") this.openMap();
     }
@@ -197,7 +225,6 @@ export class App {
         "arrowdown",
         "arrowleft",
         "arrowright",
-        " ",
       ].includes(k)
     ) {
       e.preventDefault();
@@ -211,13 +238,10 @@ export class App {
       ...IDLE_INPUT,
       left: this.keys.has("a") || this.keys.has("arrowleft"),
       right: this.keys.has("d") || this.keys.has("arrowright"),
-      jump:
-        this.keys.has("w") || this.keys.has("arrowup") || this.keys.has(" "),
+      up: this.keys.has("w") || this.keys.has("arrowup"),
       down: this.keys.has("s") || this.keys.has("arrowdown"),
-      jumpPressed: this.jumpPressed,
       interactPressed: this.interactPressed,
     };
-    this.jumpPressed = false;
     this.interactPressed = false;
     return s;
   }
@@ -250,7 +274,13 @@ export class App {
         this.ctx,
         this.sim,
         this.cam,
-        this.save.avatar,
+        {
+          avatar: this.save.avatar,
+          equippedSprites: this.save.cosmetics.equipped
+            .map((id) => cosmeticById(id)?.sprite ?? "")
+            .filter(Boolean),
+          placedDecor: this.save.decor.placed,
+        },
         this.tick,
         this.reducedMotion ? 0 : this.shake,
       );
@@ -266,12 +296,6 @@ export class App {
   private onEvent(ev: StepEvent): void {
     const sim = this.sim!;
     switch (ev.type) {
-      case "jump":
-        audio.sfx("jump");
-        break;
-      case "land":
-        audio.sfx("land");
-        break;
       case "coin":
         this.save.coins++;
         this.save.xp += 2;
@@ -282,20 +306,14 @@ export class App {
         audio.sfx("checkpoint");
         this.toast("checkpoint ✓");
         break;
-      case "stomp":
-        this.save.xp += 5;
-        audio.sfx("stomp");
-        this.float("+5xp", ev.at.x, ev.at.y);
-        break;
       case "hurt":
         this.hearts--;
         this.run.heartsLost++;
         this.shake = this.reducedMotion ? 0 : 5;
         audio.sfx("hurt");
         if (this.hearts <= 0) {
-          this.toast("knocked out — back to the checkpoint, hearts refilled");
+          this.toast("knocked down — back to the checkpoint, hearts refilled");
           sim.player.pos = { ...sim.checkpoint };
-          sim.player.vel = { x: 0, y: 0 };
           this.hearts = maxHearts(this.save);
         }
         break;
@@ -311,11 +329,25 @@ export class App {
         audio.sfx("door");
         this.routeDoor(ev.target, ev.locked);
         break;
+      case "shop":
+        audio.sfx("door");
+        this.modals.shop(this.save, () => this.persist());
+        break;
+      case "mirror":
+        audio.sfx("sign");
+        this.modals.wardrobe(this.save, () => this.persist());
+        break;
+      case "shelf":
+        audio.sfx("sign");
+        this.modals.trophies(this.save);
+        break;
       case "encounter":
         this.openEncounter(ev.encounterId, ev.index);
         break;
       case "exit":
         this.completeLevel();
+        break;
+      case "step":
         break;
     }
   }
@@ -346,7 +378,6 @@ export class App {
     if (this.terminal.isOpen || this.modals.isOpen) return;
     const def = ALL_ENCOUNTERS[encounterId];
     if (!def || !this.sim) return;
-    blockAtGate(this.sim, entityIndex);
     this.terminal.open(def, maxHearts(this.save), this.save, (result) => {
       this.encounterDone(result.won, result.state, entityIndex);
     });
@@ -362,13 +393,7 @@ export class App {
     this.run.heartsLost += this.terminal.heartsLost;
     this.run.transcript.push(`— vs ${st.def.enemy.name} —`, ...st.transcript);
     if (!won) {
-      // retreat a safe distance so the gate doesn't instantly reopen
-      const gate = sim.level.entities.find((e) => e.index === entityIndex);
-      if (gate) {
-        const gx = gate.tx * 16 + 8;
-        sim.player.pos.x += sim.player.pos.x < gx ? -24 : 24;
-        sim.player.vel.x = 0;
-      }
+      retreatFromGate(sim, entityIndex);
       audio.play(ALL_LEVELS[this.levelId].music ?? "world");
       return;
     }
@@ -376,7 +401,7 @@ export class App {
     this.save.xp += st.xpEarned;
     noteMastery(this.save, st.creditEarned);
     for (const c of st.creditEarned) this.run.lessons.add(c);
-    sim.cleared.add(entityIndex);
+    clearGate(sim, entityIndex);
     this.save.clearedGates[this.levelId] = [...sim.cleared];
     audio.play(ALL_LEVELS[this.levelId].music ?? "world");
     const after = levelForXp(this.save.xp);
@@ -427,6 +452,20 @@ export class App {
     delete this.save.clearedGates[this.levelId]; // next visit is a fresh, replayable run
     this.save.xp += 25;
     const extra: string[] = [];
+    // rewards: cosmetics for the Dev, decorations for the room
+    const r = rewardsForLevel(this.levelId);
+    for (const c of r.cosmetics)
+      if (unlockCosmetic(this.save, c.id))
+        extra.push(
+          `UNLOCKED to wear: ${c.name} — try the wardrobe mirror at home`,
+        );
+    for (const d of r.decor)
+      if (unlockDecor(this.save, d.id)) {
+        this.save.decor.placed.push(d.id);
+        extra.push(
+          `UNLOCKED for your room: ${d.name} — already on display at home`,
+        );
+      }
     const world = worldOf(data.world);
     let endingNext = false;
     if (

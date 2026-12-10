@@ -16,8 +16,16 @@ import {
   type TrophyData,
 } from "../engine/progress";
 import { ALL_LEVELS, WORLDS, type WorldMeta } from "../game/worlds/registry";
+import {
+  DECOR,
+  cosmeticById,
+  priceOf,
+  shopStock,
+  slotOf,
+} from "../game/rewards";
+import { toggleEquip, togglePlaced, unlockCosmetic, unlockDecor } from "../engine/progress";
 import { audio } from "./audio";
-import { SKINS, HAIRS, JACKETS, renderSprite } from "./sprites";
+import { SKINS, HAIRS, JACKETS, renderDev } from "./sprites";
 
 export class Modals {
   private root: HTMLElement;
@@ -109,8 +117,9 @@ export class Modals {
     preview.className = "avatar-preview";
     const redraw = () => {
       const ctx = preview.getContext("2d")!;
+      ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, 16, 16);
-      ctx.drawImage(renderSprite("dev", save.avatar), 0, 0);
+      ctx.drawImage(renderDev("down", save.avatar, save.cosmetics.equipped.map((id) => cosmeticById(id)?.sprite ?? "").filter(Boolean)), 0, 0);
     };
     const row = (
       label: string,
@@ -154,6 +163,12 @@ export class Modals {
         JACKETS.length,
         () => save.avatar.jacket,
         (v) => (save.avatar.jacket = v),
+      ),
+      row(
+        "style",
+        3,
+        () => save.avatar.style,
+        (v) => (save.avatar.style = v),
       ),
     );
     redraw();
@@ -236,8 +251,17 @@ export class Modals {
       list.appendChild(row);
     }
     box.appendChild(list);
+    box.appendChild(
+      this.btn("DECORATE ROOM 🖼", () => {
+        close();
+        this.decorateCb?.();
+      }),
+    );
     box.appendChild(this.btn("CLOSE", () => close()));
   }
+
+  /** wired by the app so the shelf can open the decorate menu */
+  decorateCb: (() => void) | null = null;
 
   trophyDetail(t: TrophyData): void {
     const { box, close } = this.shell(`🏆 ${t.levelName} — grade ${t.grade}`);
@@ -453,5 +477,176 @@ export class Modals {
         onDone();
       }),
     );
+  }
+
+  /** the mirror: adjust base look and equip/remove unlocked cosmetics */
+  wardrobe(save: SaveData, onChange: () => void): void {
+    const { box, close } = this.shell("WARDROBE MIRROR");
+    const preview = document.createElement("canvas");
+    preview.width = 16;
+    preview.height = 16;
+    preview.className = "avatar-preview";
+    const equippedSprites = () =>
+      save.cosmetics.equipped
+        .map((id) => cosmeticById(id)?.sprite ?? "")
+        .filter(Boolean);
+    const redraw = () => {
+      const ctx = preview.getContext("2d")!;
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, 16, 16);
+      ctx.drawImage(renderDev("down", save.avatar, equippedSprites()), 0, 0);
+    };
+    box.appendChild(preview);
+    const mkrow = (label: string, count: number, get: () => number, set: (v: number) => void) => {
+      const r = document.createElement("div");
+      r.className = "avatar-row";
+      const l = document.createElement("span");
+      l.textContent = label;
+      r.append(
+        l,
+        this.btn("◂", () => {
+          set((get() + count - 1) % count);
+          onChange();
+          redraw();
+        }),
+        this.btn("▸", () => {
+          set((get() + 1) % count);
+          onChange();
+          redraw();
+        }),
+      );
+      return r;
+    };
+    box.append(
+      mkrow("skin", SKINS.length, () => save.avatar.skin, (v) => (save.avatar.skin = v)),
+      mkrow("hair", HAIRS.length, () => save.avatar.hair, (v) => (save.avatar.hair = v)),
+      mkrow("jacket", JACKETS.length, () => save.avatar.jacket, (v) => (save.avatar.jacket = v)),
+      mkrow("style", 3, () => save.avatar.style, (v) => (save.avatar.style = v)),
+    );
+    const title = document.createElement("div");
+    title.className = "modal-title";
+    title.textContent = "— UNLOCKED GEAR (click to wear / remove) —";
+    box.appendChild(title);
+    const list = document.createElement("div");
+    list.className = "level-list";
+    if (!save.cosmetics.unlocked.length) {
+      const d = document.createElement("div");
+      d.className = "modal-text dim";
+      d.textContent = "Nothing yet — every cleared level awards gear, and the merchant sells more.";
+      box.appendChild(d);
+    }
+    for (const id of save.cosmetics.unlocked) {
+      const c = cosmeticById(id);
+      if (!c) continue;
+      const row = document.createElement("div");
+      row.className = "level-row";
+      const worn = save.cosmetics.equipped.includes(id);
+      const label = document.createElement("span");
+      label.textContent = `${worn ? "● " : "○ "}${c.name} (${c.slot})`;
+      row.append(
+        label,
+        this.btn(worn ? "REMOVE" : "WEAR", () => {
+          toggleEquip(save, id, slotOf);
+          onChange();
+          close();
+          this.wardrobe(save, onChange);
+        }),
+      );
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    redraw();
+    box.appendChild(this.btn("DONE", () => close()));
+  }
+
+  /** the merchant stand: coins → cosmetics and decorations */
+  shop(save: SaveData, onChange: () => void): void {
+    const { box, close } = this.shell("ROY'S ODDITIES — DEVTOWN MERCHANT");
+    const intro = document.createElement("div");
+    intro.className = "modal-text dim";
+    intro.textContent = `ROY: "Everything artisanal. Nothing AI-generated. Probably." — you have ◉ ${save.coins}`;
+    box.appendChild(intro);
+    const list = document.createElement("div");
+    list.className = "level-list";
+    const stock = shopStock();
+    const items = [
+      ...stock.cosmetics.map((c) => ({ id: c.id, name: `${c.name} (wear)`, source: c.source, kind: "c" as const })),
+      ...stock.decor.map((d) => ({ id: d.id, name: `${d.name} (room)`, source: d.source, kind: "d" as const })),
+    ];
+    for (const item of items) {
+      const price = priceOf(item.source);
+      const owned = item.kind === "c" ? save.cosmetics.unlocked.includes(item.id) : save.decor.unlocked.includes(item.id);
+      const row = document.createElement("div");
+      row.className = "level-row";
+      const label = document.createElement("span");
+      label.textContent = `${item.name} — ◉ ${price}`;
+      row.appendChild(label);
+      if (owned) {
+        const sold = document.createElement("span");
+        sold.className = "grade";
+        sold.textContent = "OWNED";
+        row.appendChild(sold);
+      } else {
+        row.appendChild(
+          this.btn("BUY", () => {
+            if (save.coins < price) {
+              intro.textContent = `ROY: "Coins first, friend. You have ◉ ${save.coins}, this is ◉ ${price}."`;
+              return;
+            }
+            save.coins -= price;
+            if (item.kind === "c") unlockCosmetic(save, item.id);
+            else {
+              unlockDecor(save, item.id);
+              togglePlaced(save, item.id);
+            }
+            audio.sfx("coin");
+            onChange();
+            close();
+            this.shop(save, onChange);
+          }),
+        );
+      }
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    box.appendChild(this.btn("LEAVE", () => close()));
+  }
+
+  /** place/remove unlocked decorations in the room */
+  decorate(save: SaveData, onChange: () => void): void {
+    const { box, close } = this.shell("DECORATE YOUR ROOM");
+    const intro = document.createElement("div");
+    intro.className = "modal-text dim";
+    intro.textContent = "Every cleared level earns a decoration. Place them, rearrange your pride.";
+    box.appendChild(intro);
+    const list = document.createElement("div");
+    list.className = "level-list";
+    if (!save.decor.unlocked.length) {
+      const d = document.createElement("div");
+      d.className = "modal-text dim";
+      d.textContent = "Nothing unlocked yet — the districts are waiting.";
+      box.appendChild(d);
+    }
+    for (const id of save.decor.unlocked) {
+      const d = DECOR.find((x) => x.id === id);
+      if (!d) continue;
+      const placed = save.decor.placed.includes(id);
+      const row = document.createElement("div");
+      row.className = "level-row";
+      const label = document.createElement("span");
+      label.textContent = `${placed ? "● " : "○ "}${d.name}`;
+      row.append(
+        label,
+        this.btn(placed ? "PUT AWAY" : "PLACE", () => {
+          togglePlaced(save, id);
+          onChange();
+          close();
+          this.decorate(save, onChange);
+        }),
+      );
+      list.appendChild(row);
+    }
+    box.appendChild(list);
+    box.appendChild(this.btn("DONE", () => close()));
   }
 }

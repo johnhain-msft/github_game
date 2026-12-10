@@ -43,7 +43,7 @@ export const ACTIONS_LOCKED: string[] = [
 ];
 
 export const HOW_TO_PLAY: string[] = [
-  "MOVE  A/D or ←/→ · JUMP  W, ↑ or SPACE · DROP  S/↓ on thin platforms",
+  "MOVE  WASD or arrow keys (hold two for diagonals)",
   "USE   E — doors, signs, people · MAP  M — travel anywhere you've been",
   "FIGHT  walk into a Syndicate agent and the terminal opens. Type real commands.",
   "HINTS  'hint' in any fight is free. Errors embolden the enemy; hearts refill between fights.",

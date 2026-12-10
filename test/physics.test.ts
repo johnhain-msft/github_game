@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DT, createSim, step, type Sim } from "../src/engine/physics";
+import {
+  DT,
+  bfsPath,
+  clearGate,
+  createSim,
+  step,
+  type Sim,
+} from "../src/engine/physics";
 import { parseLevel } from "../src/engine/tilemap";
 import {
   IDLE_INPUT,
@@ -29,173 +36,148 @@ function runSteps(
   return evs;
 }
 
-const press = (over: Partial<InputSample>): InputSample => ({
-  ...IDLE_INPUT,
-  ...over,
-});
-
-describe("platformer physics", () => {
-  it("falls onto solid ground and lands", () => {
+describe("top-down movement", () => {
+  it("walks in all four directions and is stopped by walls", () => {
     const sim = createSim(
-      parseLevel(lvl(["..........", "..P.......", "..........", "##########"])),
+      parseLevel(lvl(["#######", "#.....#", "#..P..#", "#.....#", "#######"])),
     );
-    const evs = runSteps(sim, 60);
-    expect(sim.player.onGround).toBe(true);
-    expect(evs.some((e) => e.type === "land")).toBe(true);
-    expect(sim.player.pos.y).toBe(48); // feet settle on top of row 3 (y = 3*16)
+    const start = { ...sim.player.pos };
+    runSteps(sim, 30, { right: true });
+    expect(sim.player.pos.x).toBeGreaterThan(start.x);
+    runSteps(sim, 200, { right: true });
+    expect(sim.player.pos.x).toBeLessThan(6 * 16); // wall holds
+    runSteps(sim, 200, { up: true });
+    expect(sim.player.pos.y).toBeGreaterThan(16); // top wall holds
+    expect(sim.player.facing).toBe("up");
   });
 
-  it("walks right and is stopped by walls", () => {
-    const sim = createSim(
-      parseLevel(lvl(["..........", "P....#....", "######...."])),
-    );
-    runSteps(sim, 150, { right: true });
-    expect(sim.player.pos.x).toBeLessThan(5 * 16); // wall at tile 5
-    expect(sim.player.pos.x).toBeGreaterThan(4 * 16 - 8);
-  });
-
-  it("jumps over a one-tile wall with buffer+coyote assists", () => {
-    const sim = createSim(
-      parseLevel(lvl(["..........", "..........", "P...#.....", "##########"])),
-    );
-    runSteps(sim, 30); // settle
-    const evs: StepEvent[] = [];
-    for (let i = 0; i < 240; i++) {
-      const jumpNow = i === 10;
-      evs.push(
-        ...step(
-          sim,
-          press({ right: true, jump: i >= 10 && i < 30, jumpPressed: jumpNow }),
-        ),
-      );
-    }
-    expect(evs.some((e) => e.type === "jump")).toBe(true);
-    expect(sim.player.pos.x).toBeGreaterThan(6 * 16);
-  });
-
-  it("variable jump: early release jumps lower than held", () => {
+  it("diagonal movement is normalized (not faster)", () => {
     const mk = () =>
       createSim(
         parseLevel(
-          lvl([
-            "..........",
-            "..........",
-            "..........",
-            "P.........",
-            "##########",
-          ]),
+          lvl(["########", "#P.....#", "#......#", "#......#", "########"]),
         ),
       );
-    const heightWith = (holdSteps: number) => {
-      const sim = mk();
-      runSteps(sim, 30);
-      let minY = sim.player.pos.y;
-      for (let i = 0; i < 60; i++) {
-        step(sim, press({ jump: i < holdSteps, jumpPressed: i === 0 }));
-        minY = Math.min(minY, sim.player.pos.y);
-      }
-      return sim.level.spawn.y - minY;
-    };
-    expect(heightWith(30)).toBeGreaterThan(heightWith(3) + 8);
-  });
-
-  it("one-way platforms catch from above and drop through with down", () => {
-    const sim = createSim(
-      parseLevel(lvl(["P.....", "......", "======", "......", "######"])),
+    const a = mk();
+    runSteps(a, 30, { right: true });
+    const straight = a.player.pos.x - a.level.spawn.x;
+    const b = mk();
+    runSteps(b, 30, { right: true, down: true });
+    const diag = Math.hypot(
+      b.player.pos.x - b.level.spawn.x,
+      b.player.pos.y - b.level.spawn.y,
     );
-    runSteps(sim, 60);
-    expect(Math.round(sim.player.pos.y)).toBe(32); // on the one-way
-    runSteps(sim, 30, { down: true });
-    expect(sim.player.pos.y).toBeGreaterThan(40); // fell through to the floor
+    expect(diag).toBeLessThanOrEqual(straight + 1);
   });
 
-  it("hazards hurt once (i-frames) and respawn at last checkpoint", () => {
-    const sim = createSim(
-      parseLevel(
-        lvl(["P..c......", "##.^^.####", "..........", "##########"], {
-          c: { kind: "checkpoint" },
-        }),
-      ),
-    );
-    runSteps(sim, 40); // land, maybe grab checkpoint
-    const evs = runSteps(sim, 200, { right: true });
-    const hurts = evs.filter((e) => e.type === "hurt");
-    expect(hurts.length).toBeGreaterThanOrEqual(1);
-    expect(evs.some((e) => e.type === "checkpoint")).toBe(true);
-  });
-
-  it("bots patrol, hurt on side contact, and pop when stomped from above", () => {
-    // side contact: bot patrols into the stationary player
-    const data = lvl(["P.b.......", "##########"], {
-      b: { kind: "bot", bot: "buggle", range: 3 },
+  it("uncleared gates are solid, emit encounter on bump, and dissolve when cleared", () => {
+    const data = lvl(["#######", "#P.G..#", "#######"], {
+      G: { kind: "encounter", encounterId: "demo" },
     });
     const sim = createSim(parseLevel(data));
-    const evs = runSteps(sim, 300);
-    expect(evs.some((e) => e.type === "hurt" && e.cause === "bot")).toBe(true);
-    // stomp: player spawns directly above the bot and simply falls on it
-    const drop = lvl(["P.........", "..........", "..........", "b.........", "##########"], {
-      b: { kind: "bot", bot: "buggle", range: 0 },
-    });
-    const sim2 = createSim(parseLevel(drop));
-    const evs2 = runSteps(sim2, 120);
-    expect(evs2.some((e) => e.type === "stomp")).toBe(true);
-    expect(sim2.bots[0].alive).toBe(false);
-  });
-
-  it("coins collect once; exit fires; encounter gates trigger with their id", () => {
-    const data = lvl(["P..o..e..X", "##########"], {
-      o: { kind: "coin" },
-      e: { kind: "encounter", encounterId: "demo" },
-      X: { kind: "exit" },
-    });
-    const sim = createSim(parseLevel(data));
-    const evs = runSteps(sim, 400, { right: true });
-    expect(evs.filter((e) => e.type === "coin").length).toBe(1);
+    const evs = runSteps(sim, 120, { right: true });
     expect(
       evs.some((e) => e.type === "encounter" && e.encounterId === "demo"),
     ).toBe(true);
-    expect(evs.some((e) => e.type === "exit")).toBe(true);
-    // cleared gates don't retrigger
-    const sim2 = createSim(parseLevel(data), [
-      sim.level.entities.find((e) => e.spec.kind === "encounter")!.index,
-    ]);
-    const evs2 = runSteps(sim2, 400, { right: true });
-    expect(evs2.some((e) => e.type === "encounter")).toBe(false);
+    expect(sim.player.pos.x).toBeLessThan(3 * 16); // could not pass
+    const gate = sim.level.entities.find((e) => e.spec.kind === "encounter")!;
+    clearGate(sim, gate.index);
+    runSteps(sim, 200, { right: true });
+    expect(sim.player.pos.x).toBeGreaterThan(4 * 16); // walked through
+    expect(runSteps(sim, 10, {}).some((e) => e.type === "encounter")).toBe(
+      false,
+    );
   });
 
-  it("encounter gates cannot be jumped over (full-column trigger)", () => {
-    const data = lvl(["..........", "..........", "..........", "P..e......", "##########"], {
-      e: { kind: "encounter", encounterId: "demo" },
+  it("hazards hurt once (i-frames) and respawn at the checkpoint", () => {
+    const data = lvl(["#########", "#P.c.^..#", "#########"], {
+      c: { kind: "checkpoint" },
     });
     const sim = createSim(parseLevel(data));
-    runSteps(sim, 30); // settle
-    const evs: StepEvent[] = [];
-    for (let i = 0; i < 300; i++) {
-      // jump constantly while running right — the old exploit
-      evs.push(
-        ...step(sim, press({ right: true, jump: i % 30 < 12, jumpPressed: i % 30 === 0 })),
-      );
-    }
-    expect(evs.some((e) => e.type === "encounter")).toBe(true);
-    // cleared gates stay passable even mid-air
-    const sim2 = createSim(parseLevel(data), [
-      sim.level.entities.find((e) => e.spec.kind === "encounter")!.index,
-    ]);
-    const evs2 = runSteps(sim2, 400, { right: true });
-    expect(evs2.some((e) => e.type === "encounter")).toBe(false);
-  });
-
-  it("falling off the map hurts and respawns rather than soft-locking", () => {
-    const sim = createSim(
-      parseLevel(lvl(["P....", "##...", ".....", "....."])),
+    const evs = runSteps(sim, 300, { right: true });
+    expect(evs.some((e) => e.type === "checkpoint")).toBe(true);
+    expect(evs.filter((e) => e.type === "hurt").length).toBeGreaterThanOrEqual(
+      1,
     );
-    const evs = runSteps(sim, 400, { right: true });
-    expect(evs.some((e) => e.type === "hurt")).toBe(true);
-    expect(sim.player.pos.y).toBeLessThan(4 * 16);
+    expect(sim.checkpoint.x).toBeGreaterThan(sim.level.spawn.x);
   });
 
-  it("step time advances deterministically", () => {
-    const sim = createSim(parseLevel(lvl(["P...", "####"])));
+  it("bots wander deterministically by seed and hurt on contact", () => {
+    const data = lvl(["#########", "#P....b.#", "#.......#", "#########"], {
+      b: { kind: "bot", bot: "buggle", range: 2 },
+    });
+    const a = createSim(parseLevel(data), [], 42);
+    const b = createSim(parseLevel(data), [], 42);
+    runSteps(a, 240);
+    runSteps(b, 240);
+    expect(a.bots[0].pos).toEqual(b.bots[0].pos); // same seed, same wander
+    const sim = createSim(parseLevel(data), [], 7);
+    const evs = runSteps(sim, 600, { right: true });
+    expect(evs.some((e) => e.type === "hurt" && e.cause === "bot")).toBe(true);
+  });
+
+  it("coins collect once; exit fires; interactables answer to E", () => {
+    const data = lvl(["###########", "#P.o.n.d.X#", "###########"], {
+      o: { kind: "coin" },
+      n: { kind: "npc", npc: "mona", text: ["hi"] },
+      d: { kind: "door", target: "street" },
+      X: { kind: "exit" },
+    });
+    const sim = createSim(parseLevel(data));
+    const evs: StepEvent[] = [];
+    for (let i = 0; i < 500 && !sim.exited; i++)
+      evs.push(
+        ...step(sim, {
+          ...IDLE_INPUT,
+          right: true,
+          interactPressed: i % 5 === 0,
+        }),
+      );
+    expect(evs.filter((e) => e.type === "coin").length).toBe(1);
+    expect(evs.some((e) => e.type === "npc")).toBe(true);
+    expect(evs.some((e) => e.type === "door")).toBe(true);
+    expect(evs.some((e) => e.type === "exit")).toBe(true);
+  });
+
+  it("mirror, shelf, and shop entities emit their events", () => {
+    const data = lvl(["#########", "#P.M.t.m#", "#########"], {
+      M: { kind: "mirror" },
+      t: { kind: "shelf" },
+      m: { kind: "shop" },
+    });
+    const sim = createSim(parseLevel(data));
+    const evs: StepEvent[] = [];
+    for (let i = 0; i < 400; i++)
+      evs.push(
+        ...step(sim, {
+          ...IDLE_INPUT,
+          right: true,
+          interactPressed: i % 4 === 0,
+        }),
+      );
+    expect(evs.some((e) => e.type === "mirror")).toBe(true);
+    expect(evs.some((e) => e.type === "shelf")).toBe(true);
+    expect(evs.some((e) => e.type === "shop")).toBe(true);
+  });
+
+  it("bfsPath routes around walls, respects closed gates, and opens with cleared", () => {
+    const data = lvl(["#######", "#P#..X#", "#.#G###", "#...###", "#######"], {
+      G: { kind: "encounter", encounterId: "demo" },
+      X: { kind: "exit" },
+    });
+    const parsed = parseLevel(data);
+    const exit = parsed.entities.find((e) => e.spec.kind === "exit")!;
+    const isExit = (tx: number, ty: number) => tx === exit.tx && ty === exit.ty;
+    expect(bfsPath(parsed, parsed.spawn, isExit, false)).toBeNull(); // gate blocks
+    expect(bfsPath(parsed, parsed.spawn, isExit, true)).not.toBeNull(); // through the gate
+    const gate = parsed.entities.find((e) => e.spec.kind === "encounter")!;
+    expect(
+      bfsPath(parsed, parsed.spawn, isExit, false, [gate.index]),
+    ).not.toBeNull();
+  });
+
+  it("time advances deterministically", () => {
+    const sim = createSim(parseLevel(lvl(["####", "#P.#", "####"])));
     runSteps(sim, 120);
     expect(sim.time).toBeCloseTo(120 * DT, 5);
   });

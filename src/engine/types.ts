@@ -1,4 +1,4 @@
-/** Shared engine types. The engine never touches the DOM. */
+/** Shared engine types. The engine never touches the DOM. Top-down (Zelda-like) movement. */
 
 export interface Vec {
   x: number;
@@ -12,24 +12,22 @@ export interface Rect {
   h: number;
 }
 
+export type Facing = "up" | "down" | "left" | "right";
+
 /** Input state sampled once per fixed step. */
 export interface InputSample {
   left: boolean;
   right: boolean;
-  /** held */
-  jump: boolean;
-  /** edge-triggered this step */
-  jumpPressed: boolean;
+  up: boolean;
   down: boolean;
-  /** edge-triggered interact/enter-door */
+  /** edge-triggered interact/talk/enter */
   interactPressed: boolean;
 }
 
 export const IDLE_INPUT: InputSample = {
   left: false,
   right: false,
-  jump: false,
-  jumpPressed: false,
+  up: false,
   down: false,
   interactPressed: false,
 };
@@ -44,34 +42,38 @@ export type EntitySpec =
   | { kind: "encounter"; encounterId: string }
   | { kind: "door"; target: string; label?: string; locked?: boolean }
   | { kind: "sign"; text: string[] }
-  | { kind: "npc"; npc: string; text: string[] };
+  | { kind: "npc"; npc: string; text: string[] }
+  | { kind: "shop" }
+  | { kind: "mirror" }
+  | { kind: "shelf" }
+  | { kind: "decorspot"; slot: number };
 
 export interface LevelData {
   id: string;
   world: string;
   name: string;
-  /** ASCII map: '#' solid, '=' one-way platform, '^' hazard, '.'/' ' empty,
-   *  any legend char places an entity on an empty tile. */
+  /** ASCII map: '#' wall, '^' hazard, '.'/' ' floor, legend chars place entities on floor. */
   map: string[];
   legend: Record<string, EntitySpec>;
   /** Shown once on entry. */
   intro?: string[];
   /** Chiptune track key. */
   music?: string;
-  /** Art/backdrop key. */
+  /** Art/backdrop key (floor + ambience theme). */
   backdrop?: string;
 }
 
-/** Events emitted by the physics step — the UI replays these; sims assert on them. */
+/** Events emitted by the movement step — the UI replays these; sims assert on them. */
 export type StepEvent =
   | { type: "coin"; at: Vec }
   | { type: "hurt"; at: Vec; cause: "hazard" | "bot" }
-  | { type: "stomp"; at: Vec; bot: string }
   | { type: "checkpoint"; at: Vec }
   | { type: "exit" }
   | { type: "encounter"; encounterId: string; index: number }
   | { type: "door"; target: string; locked?: boolean; label?: string }
   | { type: "sign"; text: string[] }
   | { type: "npc"; npc: string; text: string[] }
-  | { type: "land"; at: Vec }
-  | { type: "jump" };
+  | { type: "shop" }
+  | { type: "mirror" }
+  | { type: "shelf" }
+  | { type: "step"; at: Vec };

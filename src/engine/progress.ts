@@ -27,10 +27,22 @@ export interface TrophyData {
   dateISO: string;
 }
 
+export interface Wardrobe {
+  unlocked: string[];
+  equipped: string[];
+}
+
+export interface RoomDecor {
+  unlocked: string[];
+  placed: string[];
+}
+
 export interface SaveData {
   v: number;
   name: string;
-  avatar: { skin: number; hair: number; jacket: number };
+  avatar: { skin: number; hair: number; jacket: number; style: number };
+  cosmetics: Wardrobe;
+  decor: RoomDecor;
   xp: number;
   coins: number;
   mastery: Record<string, number>;
@@ -46,13 +58,15 @@ export interface SaveData {
   seenIntro: boolean;
 }
 
-export const SAVE_V = 1;
+export const SAVE_V = 2;
 
 export function newSave(): SaveData {
   return {
     v: SAVE_V,
     name: "",
-    avatar: { skin: 0, hair: 0, jacket: 0 },
+    avatar: { skin: 0, hair: 0, jacket: 0, style: 0 },
+    cosmetics: { unlocked: [], equipped: [] },
+    decor: { unlocked: [], placed: [] },
     xp: 0,
     coins: 0,
     mastery: {},
@@ -72,9 +86,46 @@ export function newSave(): SaveData {
 export function migrateSave(raw: unknown): SaveData {
   const base = newSave();
   if (!raw || typeof raw !== "object") return base;
-  const s = { ...base, ...(raw as Partial<SaveData>) };
+  const r = raw as Partial<SaveData>;
+  const s = { ...base, ...r };
+  // v1 -> v2: nested reward structures and the hair-style field arrived
+  s.avatar = { ...base.avatar, ...r.avatar };
+  s.cosmetics = { ...base.cosmetics, ...r.cosmetics };
+  s.decor = { ...base.decor, ...r.decor };
   s.v = SAVE_V;
   return s;
+}
+
+// ---------- rewards: cosmetics (worn) + decor (placed in your room) ----------
+
+export function unlockCosmetic(save: SaveData, id: string): boolean {
+  if (save.cosmetics.unlocked.includes(id)) return false;
+  save.cosmetics.unlocked.push(id);
+  return true;
+}
+
+export function toggleEquip(save: SaveData, id: string, slotOf: (id: string) => string): void {
+  if (!save.cosmetics.unlocked.includes(id)) return;
+  if (save.cosmetics.equipped.includes(id)) {
+    save.cosmetics.equipped = save.cosmetics.equipped.filter((e) => e !== id);
+    return;
+  }
+  const slot = slotOf(id);
+  save.cosmetics.equipped = save.cosmetics.equipped.filter((e) => slotOf(e) !== slot);
+  save.cosmetics.equipped.push(id);
+}
+
+export function unlockDecor(save: SaveData, id: string): boolean {
+  if (save.decor.unlocked.includes(id)) return false;
+  save.decor.unlocked.push(id);
+  return true;
+}
+
+export function togglePlaced(save: SaveData, id: string): void {
+  if (!save.decor.unlocked.includes(id)) return;
+  save.decor.placed = save.decor.placed.includes(id)
+    ? save.decor.placed.filter((d) => d !== id)
+    : [...save.decor.placed, id];
 }
 
 // ---------- XP / levels / powers ----------
@@ -112,13 +163,13 @@ export const POWERS: Power[] = [
     level: 3,
     id: "dash",
     name: "Refactor Sprint",
-    desc: "you run noticeably faster",
+    desc: "you walk 15% faster",
   },
   {
     level: 4,
-    id: "doublejump",
-    name: "Stack Overflow",
-    desc: "double jump — press jump again mid-air",
+    id: "magnet",
+    name: "Coin Magnet",
+    desc: "nearby coins leap into your pockets",
   },
   {
     level: 5,

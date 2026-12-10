@@ -1,10 +1,10 @@
-/** ASCII tile maps: parsing, tile semantics, entity extraction. 1 char = 1 tile (16px). */
+/** ASCII tile maps: parsing, tile semantics, entity extraction. 1 char = 1 tile (16px). Top-down. */
 
 import type { EntitySpec, LevelData, Vec } from "./types";
 
 export const TILE = 16;
 
-export type TileKind = "empty" | "solid" | "oneway" | "hazard";
+export type TileKind = "floor" | "wall" | "hazard";
 
 export interface PlacedEntity {
   spec: EntitySpec;
@@ -21,15 +21,14 @@ export interface ParsedLevel {
   height: number;
   tiles: TileKind[][];
   entities: PlacedEntity[];
-  spawn: Vec; // pixel coords
+  spawn: Vec; // pixel coords (center of spawn tile)
 }
 
 const BASE_TILES: Record<string, TileKind> = {
-  "#": "solid",
-  "=": "oneway",
+  "#": "wall",
   "^": "hazard",
-  ".": "empty",
-  " ": "empty",
+  ".": "floor",
+  " ": "floor",
 };
 
 export function parseLevel(data: LevelData): ParsedLevel {
@@ -55,9 +54,9 @@ export function parseLevel(data: LevelData): ParsedLevel {
         throw new Error(
           `level ${data.id}: unknown map char '${ch}' at ${tx},${ty}`,
         );
-      row.push("empty");
+      row.push("floor");
       if (spec.kind === "spawn") {
-        spawn = { x: tx * TILE + TILE / 2, y: ty * TILE + TILE - 1 };
+        spawn = { x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 };
       } else {
         entities.push({ spec, tx, ty, index: index++ });
       }
@@ -69,12 +68,6 @@ export function parseLevel(data: LevelData): ParsedLevel {
 }
 
 export function tileAt(lvl: ParsedLevel, tx: number, ty: number): TileKind {
-  if (tx < 0 || tx >= lvl.width) return "solid"; // level edges are walls
-  if (ty < 0) return "empty";
-  if (ty >= lvl.height) return "hazard"; // falling off the map hurts + respawns
+  if (tx < 0 || tx >= lvl.width || ty < 0 || ty >= lvl.height) return "wall"; // level edges are walls
   return lvl.tiles[ty][tx];
-}
-
-export function isSolid(k: TileKind): boolean {
-  return k === "solid";
 }

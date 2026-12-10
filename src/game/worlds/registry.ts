@@ -7,6 +7,7 @@
 import type { EncounterDef } from "../../engine/encounter";
 import type { LevelData } from "../../engine/types";
 import { parseLevel } from "../../engine/tilemap";
+import { bfsPath } from "../../engine/physics";
 import { COMMONS_ENCOUNTERS, COMMONS_LEVELS } from "./commons";
 import { HUB_LEVELS } from "./hub";
 import { OCTOTOWER_ENCOUNTERS, OCTOTOWER_LEVELS } from "./octotower";
@@ -143,9 +144,7 @@ export function worldOf(id: string): WorldMeta | undefined {
 export function validateContent(): string[] {
   const problems: string[] = [];
   for (const w of WORLDS) {
-    for (const lid of w.levels)
-      if (!ALL_LEVELS[lid])
-        problems.push(`world ${w.id}: missing level ${lid}`);
+    for (const lid of w.levels) if (!ALL_LEVELS[lid]) problems.push(`world ${w.id}: missing level ${lid}`);
   }
   for (const level of Object.values(ALL_LEVELS)) {
     let parsed;
@@ -155,51 +154,43 @@ export function validateContent(): string[] {
       problems.push(`level ${level.id}: ${(e as Error).message}`);
       continue;
     }
-    const hasExit = parsed.entities.some(
-      (e) => e.spec.kind === "exit" || e.spec.kind === "door",
-    );
-    if (!hasExit) problems.push(`level ${level.id}: no exit or door`);
+    const exits = parsed.entities.filter((e) => e.spec.kind === "exit");
+    const doors = parsed.entities.filter((e) => e.spec.kind === "door");
+    if (!exits.length && !doors.length) problems.push(`level ${level.id}: no exit or door`);
     for (const e of parsed.entities) {
       if (e.spec.kind === "encounter" && !ALL_ENCOUNTERS[e.spec.encounterId])
-        problems.push(
-          `level ${level.id}: unknown encounter '${e.spec.encounterId}'`,
-        );
+        problems.push(`level ${level.id}: unknown encounter '${e.spec.encounterId}'`);
       if (e.spec.kind === "bot" && !BOT_KINDS.includes(e.spec.bot))
         problems.push(`level ${level.id}: unknown bot kind '${e.spec.bot}'`);
       if (e.spec.kind === "door" && !DOOR_TARGETS.includes(e.spec.target))
-        problems.push(
-          `level ${level.id}: unknown door target '${e.spec.target}'`,
-        );
-      // entities must not be embedded in solids
-      if (parsed.tiles[e.ty][e.tx] !== "empty")
-        problems.push(
-          `level ${level.id}: entity '${e.spec.kind}' inside non-empty tile at ${e.tx},${e.ty}`,
-        );
-    }
-    // spawn must stand on something within a short fall
-    const sx = Math.floor(parsed.spawn.x / 16);
-    let ground = false;
-    for (let ty = Math.floor(parsed.spawn.y / 16); ty < parsed.height; ty++)
-      if (parsed.tiles[ty][sx] === "solid") {
-        ground = true;
-        break;
+        problems.push(`level ${level.id}: unknown door target '${e.spec.target}'`);
+      // every entity must be reachable from spawn once all lessons are cleared
+      if (e.spec.kind !== "bot") {
+        const reach = bfsPath(parsed, parsed.spawn, (tx, ty) => tx === e.tx && ty === e.ty, true);
+        if (!reach) problems.push(`level ${level.id}: ${e.spec.kind} at ${e.tx},${e.ty} unreachable`);
       }
-    if (!ground) problems.push(`level ${level.id}: spawn has no ground below`);
+    }
+    // soft-lock proof: with gates open, the way out exists
+    const ends = [...exits, ...doors.filter((d) => !(d.spec as { locked?: boolean }).locked)];
+    if (ends.length) {
+      const out = bfsPath(parsed, parsed.spawn, (tx, ty) => ends.some((e) => e.tx === tx && e.ty === ty), true);
+      if (!out) problems.push(`level ${level.id}: no path from spawn to any exit/door`);
+    }
+    // lessons-unskippable proof: in a level with encounters, closed gates must seal the exit
+    if (parsed.entities.some((e) => e.spec.kind === "encounter") && exits.length) {
+      const sneak = bfsPath(parsed, parsed.spawn, (tx, ty) => exits.some((e) => e.tx === tx && e.ty === ty), false);
+      if (sneak) problems.push(`level ${level.id}: exit reachable WITHOUT clearing the gates — lessons skippable`);
+    }
   }
   for (const enc of Object.values(ALL_ENCOUNTERS)) {
-    if (!enc.objectives.length)
-      problems.push(`encounter ${enc.id}: no objectives`);
-    if (!enc.solution.length)
-      problems.push(`encounter ${enc.id}: no solution script`);
+    if (!enc.objectives.length) problems.push(`encounter ${enc.id}: no objectives`);
+    if (!enc.solution.length) problems.push(`encounter ${enc.id}: no solution script`);
     for (const o of enc.objectives) {
-      if (!o.hints.length)
-        problems.push(`encounter ${enc.id}/${o.id}: no hints`);
+      if (!o.hints.length) problems.push(`encounter ${enc.id}/${o.id}: no hints`);
       if (o.xp <= 0) problems.push(`encounter ${enc.id}/${o.id}: no xp`);
     }
     const placed = Object.values(ALL_LEVELS).some((l) =>
-      Object.values(l.legend).some(
-        (s) => s.kind === "encounter" && s.encounterId === enc.id,
-      ),
+      Object.values(l.legend).some((s) => s.kind === "encounter" && s.encounterId === enc.id),
     );
     if (!placed) problems.push(`encounter ${enc.id}: not placed in any level`);
   }

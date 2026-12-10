@@ -1,146 +1,166 @@
 /**
- * Fixed-timestep side-scroller physics. Pure: no DOM, no clocks — the caller owns time.
- * Tuned for feel: jump buffer, coyote time, variable jump height. Units: pixels, steps of DT.
+ * Top-down movement (Zelda-like). Fixed timestep, pure, deterministic: no DOM,
+ * no clocks, RNG injected. Axis-separated collision against walls; uncleared
+ * encounter gates are SOLID — a lesson literally blocks the corridor — and
+ * trigger on bump, so no route skips them (provable: with gates closed the
+ * exit must be unreachable).
  */
 
+import { createRng, type Rng } from "./rng";
 import { TILE, type ParsedLevel, tileAt } from "./tilemap";
-import type { InputSample, StepEvent, Vec } from "./types";
+import type { Facing, InputSample, StepEvent, Vec } from "./types";
 
 export const DT = 1 / 60;
 
-// Tunables (pixels/second unless noted)
-const GRAVITY = 830;
-const MAX_FALL = 300;
-const ACCEL = 900;
-const AIR_ACCEL = 620;
-const FRICTION = 1000;
-const MAX_VX = 118;
-const JUMP_VY = -248;
-const JUMP_CUT = 0.45; // damp on early release
-const COYOTE_STEPS = 6;
-const BUFFER_STEPS = 6;
+const SPEED = 92; // px/s
+const BOT_SPEED = 34;
 const HURT_IFRAME_STEPS = 60;
+const KNOCKBACK = 46;
 
 export interface PlayerBody {
-  pos: Vec; // feet-center
-  vel: Vec;
+  pos: Vec; // center
   w: number;
   h: number;
-  onGround: boolean;
-  coyote: number;
-  jumpBuffer: number;
-  jumping: boolean;
-  facing: 1 | -1;
+  facing: Facing;
   iframes: number;
+  /** walk-cycle phase accumulator (for the renderer) */
+  walk: number;
+  moving: boolean;
+  /** power modifiers, set by the app from the save's powers */
+  speedMul: number;
+  magnet: boolean;
 }
 
 export interface Bot {
   id: string;
   bot: string;
   pos: Vec;
-  dir: 1 | -1;
-  homeX: number;
+  dir: Vec;
+  home: Vec;
   range: number;
   alive: boolean;
-  /** steps of squash animation after stomp */
-  dying: number;
+  turnCooldown: number;
 }
 
 export interface Sim {
   level: ParsedLevel;
   player: PlayerBody;
   bots: Bot[];
-  /** entity indexes already consumed (coins) or fired (one-shot triggers) */
+  /** entity indexes already consumed (coins) */
   used: Set<number>;
-  /** encounter entity indexes already cleared (door stays, gate opens) */
+  /** encounter entity indexes already cleared (gate dissolves) */
   cleared: Set<number>;
+  /** tile key "tx,ty" -> encounter entity index, for uncleared gates (solid) */
+  gateTiles: Map<string, number>;
   checkpoint: Vec;
   time: number;
   exited: boolean;
+  rng: Rng;
+}
+
+const DIRS: Vec[] = [
+  { x: 1, y: 0 },
+  { x: -1, y: 0 },
+  { x: 0, y: 1 },
+  { x: 0, y: -1 },
+];
+
+export interface SimOpts {
+  speedMul?: number;
+  magnet?: boolean;
 }
 
 export function createSim(
   level: ParsedLevel,
   cleared: Iterable<number> = [],
+  seed = 7,
+  opts: SimOpts = {},
 ): Sim {
+  const rng = createRng(seed);
+  const clearedSet = new Set(cleared);
+  const gateTiles = new Map<string, number>();
+  for (const e of level.entities)
+    if (e.spec.kind === "encounter" && !clearedSet.has(e.index))
+      gateTiles.set(`${e.tx},${e.ty}`, e.index);
   const bots: Bot[] = level.entities
     .filter((e) => e.spec.kind === "bot")
-    .map((e) => ({
+    .map((e, i) => ({
       id: `bot${e.index}`,
       bot: (e.spec as { bot: string }).bot,
-      pos: { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE - 1 },
-      dir: 1 as const,
-      homeX: e.tx * TILE + TILE / 2,
+      pos: { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 },
+      dir: { ...DIRS[i % DIRS.length] },
+      home: { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 },
       range: ((e.spec as { range?: number }).range ?? 3) * TILE,
       alive: true,
-      dying: 0,
+      turnCooldown: 0,
     }));
   return {
     level,
     player: {
       pos: { ...level.spawn },
-      vel: { x: 0, y: 0 },
       w: 10,
-      h: 14,
-      onGround: false,
-      coyote: 0,
-      jumpBuffer: 0,
-      jumping: false,
-      facing: 1,
+      h: 10,
+      facing: "down",
       iframes: 0,
+      walk: 0,
+      moving: false,
+      speedMul: opts.speedMul ?? 1,
+      magnet: opts.magnet ?? false,
     },
     bots,
     used: new Set(),
-    cleared: new Set(cleared),
+    cleared: clearedSet,
+    gateTiles,
     checkpoint: { ...level.spawn },
     time: 0,
     exited: false,
+    rng,
   };
 }
 
+export function clearGate(sim: Sim, index: number): void {
+  sim.cleared.add(index);
+  for (const [k, v] of sim.gateTiles) if (v === index) sim.gateTiles.delete(k);
+}
+
+/** solid = wall tile OR an uncleared encounter gate tile */
+function solidAt(sim: Sim, tx: number, ty: number): boolean {
+  if (tileAt(sim.level, tx, ty) === "wall") return true;
+  return sim.gateTiles.has(`${tx},${ty}`);
+}
+
+/** returns the gate index the rect overlaps while colliding, if any */
 function rectVsSolid(
-  lvl: ParsedLevel,
+  sim: Sim,
   x: number,
   y: number,
   w: number,
   h: number,
-): boolean {
+): { hit: boolean; gate: number | null } {
   const x0 = Math.floor((x - w / 2) / TILE);
   const x1 = Math.floor((x + w / 2 - 0.01) / TILE);
-  const y0 = Math.floor((y - h) / TILE);
-  const y1 = Math.floor((y - 0.01) / TILE);
+  const y0 = Math.floor((y - h / 2) / TILE);
+  const y1 = Math.floor((y + h / 2 - 0.01) / TILE);
+  let hit = false;
+  let gate: number | null = null;
   for (let ty = y0; ty <= y1; ty++)
-    for (let tx = x0; tx <= x1; tx++)
-      if (tileAt(lvl, tx, ty) === "solid") return true;
-  return false;
+    for (let tx = x0; tx <= x1; tx++) {
+      if (!solidAt(sim, tx, ty)) continue;
+      hit = true;
+      const g = sim.gateTiles.get(`${tx},${ty}`);
+      if (g !== undefined) gate = g;
+    }
+  return { hit, gate };
 }
 
-/** one-way platforms: solid only when falling and feet were above the platform top */
-function onewayLanding(
-  lvl: ParsedLevel,
-  p: PlayerBody,
-  prevFeet: number,
-): number | null {
-  if (p.vel.y < 0) return null;
+function onHazard(sim: Sim, p: PlayerBody): boolean {
   const x0 = Math.floor((p.pos.x - p.w / 2) / TILE);
   const x1 = Math.floor((p.pos.x + p.w / 2 - 0.01) / TILE);
-  const ty = Math.floor(p.pos.y / TILE);
-  const top = ty * TILE;
-  if (prevFeet <= top + 0.01 && p.pos.y >= top) {
-    for (let tx = x0; tx <= x1; tx++)
-      if (tileAt(lvl, tx, ty) === "oneway") return top;
-  }
-  return null;
-}
-
-function touchingHazard(lvl: ParsedLevel, p: PlayerBody): boolean {
-  const x0 = Math.floor((p.pos.x - p.w / 2) / TILE);
-  const x1 = Math.floor((p.pos.x + p.w / 2 - 0.01) / TILE);
-  const y0 = Math.floor((p.pos.y - p.h) / TILE);
-  const y1 = Math.floor(p.pos.y / TILE); // include the tile at the feet line
+  const y0 = Math.floor((p.pos.y - p.h / 2) / TILE);
+  const y1 = Math.floor((p.pos.y + p.h / 2 - 0.01) / TILE);
   for (let ty = y0; ty <= y1; ty++)
     for (let tx = x0; tx <= x1; tx++)
-      if (tileAt(lvl, tx, ty) === "hazard") return true;
+      if (tileAt(sim.level, tx, ty) === "hazard") return true;
   return false;
 }
 
@@ -153,148 +173,122 @@ function overlaps(
   bh: number,
 ): boolean {
   return (
-    Math.abs(a.x - b.x) < (aw + bw) / 2 && a.y > b.y - bh && b.y > a.y - ah
+    Math.abs(a.x - b.x) < (aw + bw) / 2 && Math.abs(a.y - b.y) < (ah + bh) / 2
   );
 }
 
-/** Advance one fixed step. Mutates sim (it is the owned simulation state), returns events. */
+/** Advance one fixed step. Mutates sim, returns events. */
 export function step(sim: Sim, input: InputSample): StepEvent[] {
   const ev: StepEvent[] = [];
   const p = sim.player;
-  const lvl = sim.level;
   sim.time += DT;
   if (sim.exited) return ev;
 
-  // --- horizontal intent
-  const want = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-  const accel = p.onGround ? ACCEL : AIR_ACCEL;
-  if (want !== 0) {
-    p.vel.x += want * accel * DT;
-    p.facing = want as 1 | -1;
-  } else if (p.onGround) {
-    const f = FRICTION * DT;
-    p.vel.x = Math.abs(p.vel.x) <= f ? 0 : p.vel.x - Math.sign(p.vel.x) * f;
+  // --- movement intent (normalized diagonals)
+  let mx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  let my = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+  if (mx !== 0 && my !== 0) {
+    mx *= 0.7071;
+    my *= 0.7071;
   }
-  p.vel.x = Math.max(-MAX_VX, Math.min(MAX_VX, p.vel.x));
-
-  // --- jump: buffer + coyote + variable height
-  if (input.jumpPressed) p.jumpBuffer = BUFFER_STEPS;
-  else if (p.jumpBuffer > 0) p.jumpBuffer--;
-  if (p.onGround) p.coyote = COYOTE_STEPS;
-  else if (p.coyote > 0) p.coyote--;
-  if (p.jumpBuffer > 0 && p.coyote > 0) {
-    p.vel.y = JUMP_VY;
-    p.jumping = true;
-    p.jumpBuffer = 0;
-    p.coyote = 0;
-    p.onGround = false;
-    ev.push({ type: "jump" });
-  }
-  if (p.jumping && !input.jump && p.vel.y < 0) {
-    p.vel.y *= JUMP_CUT;
-    p.jumping = false;
+  p.moving = mx !== 0 || my !== 0;
+  const speed = SPEED * p.speedMul;
+  if (p.moving) {
+    p.walk += DT * 10;
+    if (Math.abs(mx) >= Math.abs(my)) p.facing = mx > 0 ? "right" : "left";
+    else p.facing = my > 0 ? "down" : "up";
   }
 
-  // --- gravity
-  p.vel.y = Math.min(p.vel.y + GRAVITY * DT, MAX_FALL);
-
-  // --- move X then Y (axis-separated)
-  const prevFeet = p.pos.y;
-  p.pos.x += p.vel.x * DT;
-  if (rectVsSolid(lvl, p.pos.x, p.pos.y, p.w, p.h)) {
-    const dir = Math.sign(p.vel.x) || 1;
-    for (let i = 0; i < 64 && rectVsSolid(lvl, p.pos.x, p.pos.y, p.w, p.h); i++)
-      p.pos.x -= dir * 0.5;
-    p.vel.x = 0;
-  }
-  p.pos.y += p.vel.y * DT;
-  const wasAir = !p.onGround;
-  p.onGround = false;
-  if (rectVsSolid(lvl, p.pos.x, p.pos.y, p.w, p.h)) {
-    if (p.vel.y > 0) {
+  // --- move X then Y, gates included in solids; bumping a gate reports it
+  let bumpedGate: number | null = null;
+  if (mx !== 0) {
+    p.pos.x += mx * speed * DT;
+    const r = rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h);
+    if (r.hit) {
+      const dir = Math.sign(mx);
       for (
         let i = 0;
-        i < 64 && rectVsSolid(lvl, p.pos.x, p.pos.y, p.w, p.h);
+        i < 64 && rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h).hit;
         i++
       )
-        p.pos.y -= 0.5;
-      p.pos.y = Math.ceil(p.pos.y); // snap feet to the tile top (epsilon in rectVsSolid keeps this out of the floor)
-      p.onGround = true;
-      p.jumping = false;
-    } else {
+        p.pos.x -= dir * 0.5;
+      if (r.gate !== null) bumpedGate = r.gate;
+    }
+  }
+  if (my !== 0) {
+    p.pos.y += my * speed * DT;
+    const r = rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h);
+    if (r.hit) {
+      const dir = Math.sign(my);
       for (
         let i = 0;
-        i < 64 && rectVsSolid(lvl, p.pos.x, p.pos.y, p.w, p.h);
+        i < 64 && rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h).hit;
         i++
       )
-        p.pos.y += 0.5;
-      p.vel.y = 0;
+        p.pos.y -= dir * 0.5;
+      if (r.gate !== null) bumpedGate = r.gate;
     }
   }
-  if (!p.onGround && !input.down) {
-    const top = onewayLanding(lvl, p, prevFeet);
-    if (top !== null) {
-      p.pos.y = top;
-      p.onGround = true;
-      p.jumping = false;
-    }
-  }
-  if (p.onGround) {
-    if (p.vel.y > 0) p.vel.y = 0;
-    if (wasAir) ev.push({ type: "land", at: { ...p.pos } });
+  if (bumpedGate !== null) {
+    const e = sim.level.entities.find((x) => x.index === bumpedGate);
+    if (e && e.spec.kind === "encounter")
+      ev.push({
+        type: "encounter",
+        encounterId: e.spec.encounterId,
+        index: e.index,
+      });
   }
 
   if (p.iframes > 0) p.iframes--;
 
-  // --- hazards
-  if (p.iframes === 0 && touchingHazard(lvl, p)) {
+  // --- hazards: hurt + respawn at checkpoint
+  if (p.iframes === 0 && onHazard(sim, p)) {
     ev.push({ type: "hurt", at: { ...p.pos }, cause: "hazard" });
     p.pos = { ...sim.checkpoint };
-    p.vel = { x: 0, y: 0 };
     p.iframes = HURT_IFRAME_STEPS;
   }
 
-  // --- bots: patrol + collide
+  // --- bots: wander within range; touching hurts + knocks back
   for (const b of sim.bots) {
-    if (!b.alive) {
-      if (b.dying > 0) b.dying--;
-      continue;
-    }
-    const speed = 28;
-    b.pos.x += b.dir * speed * DT;
-    const aheadTx = Math.floor((b.pos.x + b.dir * 6) / TILE);
-    const footTy = Math.floor((b.pos.y + 1) / TILE);
-    const wallAhead = tileAt(lvl, aheadTx, footTy - 1) === "solid";
-    const gapAhead = tileAt(lvl, aheadTx, footTy) !== "solid";
-    if (wallAhead || gapAhead || Math.abs(b.pos.x - b.homeX) > b.range)
-      b.dir = -b.dir as 1 | -1;
-
-    if (overlaps(p.pos, p.w, p.h, b.pos, 12, 12)) {
-      const falling = p.vel.y > 40 && p.pos.y < b.pos.y - 4;
-      if (falling) {
-        b.alive = false;
-        b.dying = 20;
-        p.vel.y = JUMP_VY * 0.6;
-        ev.push({ type: "stomp", at: { ...b.pos }, bot: b.bot });
-      } else if (p.iframes === 0) {
-        ev.push({ type: "hurt", at: { ...p.pos }, cause: "bot" });
-        p.vel.x = p.pos.x < b.pos.x ? -90 : 90;
-        p.vel.y = -120;
-        p.iframes = HURT_IFRAME_STEPS;
+    if (!b.alive) continue;
+    if (b.turnCooldown > 0) b.turnCooldown--;
+    const nx = b.pos.x + b.dir.x * BOT_SPEED * DT;
+    const ny = b.pos.y + b.dir.y * BOT_SPEED * DT;
+    const tx = Math.floor((nx + b.dir.x * 6) / TILE);
+    const ty = Math.floor((ny + b.dir.y * 6) / TILE);
+    const outOfRange =
+      Math.abs(nx - b.home.x) > b.range || Math.abs(ny - b.home.y) > b.range;
+    if (
+      solidAt(sim, tx, ty) ||
+      tileAt(sim.level, tx, ty) === "hazard" ||
+      outOfRange
+    ) {
+      if (b.turnCooldown === 0) {
+        b.dir = { ...DIRS[Math.floor(sim.rng() * 4)] };
+        b.turnCooldown = 10;
       }
+    } else {
+      b.pos.x = nx;
+      b.pos.y = ny;
+    }
+    if (p.iframes === 0 && overlaps(p.pos, p.w, p.h, b.pos, 11, 11)) {
+      ev.push({ type: "hurt", at: { ...p.pos }, cause: "bot" });
+      const dx = Math.sign(p.pos.x - b.pos.x) || 1;
+      const dy = Math.sign(p.pos.y - b.pos.y) || 0;
+      p.pos.x += dx * KNOCKBACK * 0.5;
+      p.pos.y += dy * KNOCKBACK * 0.5;
+      if (rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h).hit)
+        p.pos = { ...sim.checkpoint };
+      p.iframes = HURT_IFRAME_STEPS;
     }
   }
 
-  // --- entities under the player
-  for (const e of lvl.entities) {
+  // --- entities under / adjacent to the player
+  for (const e of sim.level.entities) {
     if (sim.used.has(e.index)) continue;
-    const c = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE };
-    // an uncleared encounter gate is a wall of will: it triggers across the whole
-    // column, so no jump arc can leapfrog a lesson (found by the Gate B playtest)
-    const tall = e.spec.kind === "encounter" && !sim.cleared.has(e.index);
-    const touching = tall
-      ? Math.abs(p.pos.x - c.x) < (p.w + 14) / 2
-      : overlaps(p.pos, p.w, p.h, c, 14, 14);
+    const c = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
+    const reach = e.spec.kind === "coin" && p.magnet ? 44 : 16;
+    const touching = overlaps(p.pos, p.w, p.h, c, reach, reach);
     if (!touching) continue;
     const s = e.spec;
     switch (s.kind) {
@@ -304,17 +298,8 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
         break;
       case "checkpoint":
         sim.used.add(e.index);
-        sim.checkpoint = { x: c.x, y: c.y - 1 };
+        sim.checkpoint = { ...c };
         ev.push({ type: "checkpoint", at: c });
-        break;
-      case "encounter":
-        if (!sim.cleared.has(e.index)) {
-          ev.push({
-            type: "encounter",
-            encounterId: s.encounterId,
-            index: e.index,
-          });
-        }
         break;
       case "exit":
         sim.exited = true;
@@ -336,8 +321,19 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
         if (input.interactPressed)
           ev.push({ type: "npc", npc: s.npc, text: s.text });
         break;
+      case "shop":
+        if (input.interactPressed) ev.push({ type: "shop" });
+        break;
+      case "mirror":
+        if (input.interactPressed) ev.push({ type: "mirror" });
+        break;
+      case "shelf":
+        if (input.interactPressed) ev.push({ type: "shelf" });
+        break;
+      case "encounter":
       case "bot":
       case "spawn":
+      case "decorspot":
         break;
     }
   }
@@ -345,12 +341,69 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
   return ev;
 }
 
-/** An uncleared encounter gate blocks passage like a wall of will: push the player back. */
-export function blockAtGate(sim: Sim, index: number): void {
+/** After fleeing a fight, step the player one tile back from the gate. */
+export function retreatFromGate(sim: Sim, index: number): void {
   const e = sim.level.entities.find((x) => x.index === index);
   if (!e) return;
   const gx = e.tx * TILE + TILE / 2;
-  const p = sim.player;
-  p.pos.x += p.pos.x < gx ? -6 : 6;
-  p.vel.x = 0;
+  const gy = e.ty * TILE + TILE / 2;
+  const dx = sim.player.pos.x - gx;
+  const dy = sim.player.pos.y - gy;
+  if (Math.abs(dx) >= Math.abs(dy)) sim.player.pos.x += Math.sign(dx || 1) * 10;
+  else sim.player.pos.y += Math.sign(dy) * 10;
+}
+
+/**
+ * Walkability graph for proofs & drivers. `gatesOpen` treats uncleared gates
+ * as walkable (the "after all lessons" world); closed = the player's reality.
+ */
+export function bfsPath(
+  lvl: ParsedLevel,
+  from: Vec,
+  toPredicate: (tx: number, ty: number) => boolean,
+  gatesOpen: boolean,
+  cleared: Iterable<number> = [],
+): Array<[number, number]> | null {
+  const clearedSet = new Set(cleared);
+  const gates = new Set(
+    lvl.entities
+      .filter((e) => e.spec.kind === "encounter" && !clearedSet.has(e.index))
+      .map((e) => `${e.tx},${e.ty}`),
+  );
+  const walkable = (tx: number, ty: number): boolean => {
+    if (tileAt(lvl, tx, ty) !== "floor") return false;
+    if (!gatesOpen && gates.has(`${tx},${ty}`)) return false;
+    return true;
+  };
+  const start: [number, number] = [
+    Math.floor(from.x / TILE),
+    Math.floor(from.y / TILE),
+  ];
+  const seen = new Set<string>([start.join(",")]);
+  const prev = new Map<string, string>();
+  const queue: Array<[number, number]> = [start];
+  while (queue.length) {
+    const [tx, ty] = queue.shift()!;
+    if (toPredicate(tx, ty)) {
+      const path: Array<[number, number]> = [];
+      let k = `${tx},${ty}`;
+      while (k) {
+        const [a, b] = k.split(",").map(Number);
+        path.unshift([a, b]);
+        k = prev.get(k)!;
+        if (k === undefined) break;
+      }
+      return path;
+    }
+    for (const d of DIRS) {
+      const nx = tx + d.x;
+      const ny = ty + d.y;
+      const key = `${nx},${ny}`;
+      if (seen.has(key) || !walkable(nx, ny)) continue;
+      seen.add(key);
+      prev.set(key, `${tx},${ty}`);
+      queue.push([nx, ny]);
+    }
+  }
+  return null;
 }

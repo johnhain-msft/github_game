@@ -1,17 +1,26 @@
 /**
  * Content gates, per the charter:
- *  1. the registry validates (links, bots, doors, placements, spawn geometry)
+ *  1. the registry validates: links, reachability (every entity reachable with
+ *     gates open), soft-lock proof (a way out exists), and the
+ *     lessons-unskippable proof (closed gates seal the exit)
  *  2. every encounter is solvable by its own solution script, flawlessly
- *     (no errors, no hearts lost) — the lesson can be taught as written
- *  3. every level is completable by a dumb scripted policy (run right, jump
- *     when stalled), with encounter gates cleared via their solutions
+ *  3. every district level is completable by a BFS-driven walker in the REAL
+ *     sim — walking the map, bumping each gate, clearing it with its solution
+ *  4. reward catalogs are consistent (every level grants something; sprites
+ *     and sources resolve)
  */
 
 import { describe, expect, it } from "vitest";
 import { playEncounter } from "../src/engine/encounter";
-import { createSim, step } from "../src/engine/physics";
-import { parseLevel } from "../src/engine/tilemap";
+import { bfsPath, clearGate, createSim, step } from "../src/engine/physics";
+import { TILE, parseLevel } from "../src/engine/tilemap";
 import { IDLE_INPUT } from "../src/engine/types";
+import {
+  COSMETICS,
+  DECOR,
+  priceOf,
+  rewardsForLevel,
+} from "../src/game/rewards";
 import {
   ALL_ENCOUNTERS,
   ALL_LEVELS,
@@ -46,8 +55,6 @@ describe("every lesson is solvable as written", () => {
         `unsolved objectives: ${pending || "(none)"} — transcript:\n${st.transcript.join("\n")}`,
       ).toBe(true);
       expect(st.downed).toBe(false);
-      // a canonical solution should also be error-free: 'blocked' teaching moments
-      // (expected rejections) are allowed, but must never cost a heart
       expect(
         st.hearts,
         "solution lost hearts — error streak in canonical path",
@@ -56,48 +63,113 @@ describe("every lesson is solvable as written", () => {
   }
 });
 
-describe("every level is completable by the dumb policy", () => {
-  // run right; if x stalls, jump; clear encounter gates via their solutions
-  for (const level of Object.values(ALL_LEVELS)) {
-    it(`${level.id} (${level.name}) reaches its exit`, () => {
+describe("every district level is walkable to its exit in the real sim", () => {
+  const districtLevels = WORLDS.flatMap((w) => w.levels).map(
+    (l) => ALL_LEVELS[l],
+  );
+  for (const level of districtLevels) {
+    it(`${level.id} (${level.name}) — walk, fight every gate, reach the stairs`, () => {
       const parsed = parseLevel(level);
-      const cleared = new Set<number>();
-      const sim = createSim(parsed, cleared);
-      let lastX = sim.player.pos.x;
-      let stall = 0;
-      let doorReached = false;
-      const exitKinds = new Set(["exit", "door"]);
-      const maxSteps = 60 * 90; // 90 sim-seconds is generous for every map
-      for (let i = 0; i < maxSteps && !sim.exited && !doorReached; i++) {
-        const stalled = stall > 12;
-        const evs = step(sim, {
-          ...IDLE_INPUT,
-          right: true,
-          jump: stalled,
-          jumpPressed: stalled && stall % 14 === 13,
-          interactPressed: i % 7 === 0, // mash E politely — doors/signs/npcs
-        });
-        for (const e of evs) {
-          if (e.type === "encounter") {
-            const def = ALL_ENCOUNTERS[e.encounterId];
-            const st = playEncounter(def, def.solution);
-            expect(st.done, `gate ${e.encounterId} must clear`).toBe(true);
-            sim.cleared.add(e.index);
+      const exit = parsed.entities.find((e) => e.spec.kind === "exit")!;
+      expect(exit, `${level.id} has no exit`).toBeDefined();
+      const sim = createSim(parsed, [], 1234);
+      const fought: string[] = [];
+      let guard = 0;
+      while (!sim.exited && guard++ < 40) {
+        // plan with gates OPEN (we will fight whatever we bump)
+        const path = bfsPath(
+          parsed,
+          sim.player.pos,
+          (tx, ty) => tx === exit.tx && ty === exit.ty,
+          true,
+          sim.cleared,
+        );
+        expect(
+          path,
+          `${level.id}: no path toward exit from ${sim.player.pos.x},${sim.player.pos.y}`,
+        ).not.toBeNull();
+        // walk the path tile by tile
+        let deviated = false;
+        for (const [tx, ty] of path!.slice(1)) {
+          const target = { x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 };
+          let stuck = 0;
+          let fightHappened = false;
+          while (!sim.exited) {
+            const dx = target.x - sim.player.pos.x;
+            const dy = target.y - sim.player.pos.y;
+            if (Math.abs(dx) < 3 && Math.abs(dy) < 3) break;
+            const evs = step(sim, {
+              ...IDLE_INPUT,
+              right: dx > 2,
+              left: dx < -2,
+              down: dy > 2,
+              up: dy < -2,
+            });
+            for (const ev of evs) {
+              if (ev.type === "encounter") {
+                const def = ALL_ENCOUNTERS[ev.encounterId];
+                const st = playEncounter(def, def.solution);
+                expect(st.done, `gate ${ev.encounterId} must clear`).toBe(true);
+                clearGate(sim, ev.index);
+                fought.push(ev.encounterId);
+                fightHappened = true;
+              }
+              if (ev.type === "hurt") deviated = true; // knockback/respawn — replan
+            }
+            if (fightHappened || deviated) break;
+            if (++stuck > 400) {
+              expect.fail(
+                `${level.id}: walker stuck heading to tile ${tx},${ty}`,
+              );
+            }
           }
-          if (e.type === "door" && !e.locked) doorReached = true;
+          if (fightHappened || deviated || sim.exited) break;
         }
-        if (Math.abs(sim.player.pos.x - lastX) < 0.3) stall++;
-        else stall = 0;
-        lastX = sim.player.pos.x;
       }
-      const reachedEnd = sim.exited || doorReached;
       expect(
-        reachedEnd,
-        `${level.id}: policy stuck at x=${Math.round(sim.player.pos.x)},y=${Math.round(sim.player.pos.y)} after ${maxSteps} steps`,
+        sim.exited,
+        `${level.id}: never reached the exit (fought: ${fought.join(", ")})`,
       ).toBe(true);
-      // and every gate on the way was cleared (no skipped lessons on the main path)
-      const exits = parsed.entities.filter((e) => exitKinds.has(e.spec.kind));
-      expect(exits.length).toBeGreaterThan(0);
+      // and every gate in the level was actually fought — none skippable
+      const gatesInLevel = parsed.entities.filter(
+        (e) => e.spec.kind === "encounter",
+      ).length;
+      expect(
+        fought.length,
+        `fought ${fought.join(",")} of ${gatesInLevel} gates`,
+      ).toBe(gatesInLevel);
     });
   }
+});
+
+describe("reward catalogs", () => {
+  it("every district level grants at least one cosmetic or decor", () => {
+    for (const w of WORLDS)
+      for (const lid of w.levels) {
+        const r = rewardsForLevel(lid);
+        expect(
+          r.cosmetics.length + r.decor.length,
+          `level ${lid} grants nothing`,
+        ).toBeGreaterThan(0);
+      }
+  });
+  it("sources are well-formed and shop items have prices", () => {
+    for (const c of [...COSMETICS, ...DECOR]) {
+      expect(
+        /^(level:[a-z]\d|shop:\d+)$/.test(c.source),
+        `${c.id}: bad source ${c.source}`,
+      ).toBe(true);
+      if (c.source.startsWith("shop:"))
+        expect(priceOf(c.source)).toBeGreaterThan(0);
+      if (c.source.startsWith("level:"))
+        expect(
+          ALL_LEVELS[c.source.slice(6)],
+          `${c.id}: unknown level`,
+        ).toBeDefined();
+    }
+  });
+  it("ids are unique across both catalogs", () => {
+    const ids = [...COSMETICS, ...DECOR].map((x) => x.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
 });
