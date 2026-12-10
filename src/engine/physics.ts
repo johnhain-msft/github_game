@@ -289,7 +289,12 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
   for (const e of lvl.entities) {
     if (sim.used.has(e.index)) continue;
     const c = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE };
-    const touching = overlaps(p.pos, p.w, p.h, c, 14, 14);
+    // an uncleared encounter gate is a wall of will: it triggers across the whole
+    // column, so no jump arc can leapfrog a lesson (found by the Gate B playtest)
+    const tall = e.spec.kind === "encounter" && !sim.cleared.has(e.index);
+    const touching = tall
+      ? Math.abs(p.pos.x - c.x) < (p.w + 14) / 2
+      : overlaps(p.pos, p.w, p.h, c, 14, 14);
     if (!touching) continue;
     const s = e.spec;
     switch (s.kind) {

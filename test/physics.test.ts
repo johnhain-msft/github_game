@@ -163,6 +163,28 @@ describe("platformer physics", () => {
     expect(evs2.some((e) => e.type === "encounter")).toBe(false);
   });
 
+  it("encounter gates cannot be jumped over (full-column trigger)", () => {
+    const data = lvl(["..........", "..........", "..........", "P..e......", "##########"], {
+      e: { kind: "encounter", encounterId: "demo" },
+    });
+    const sim = createSim(parseLevel(data));
+    runSteps(sim, 30); // settle
+    const evs: StepEvent[] = [];
+    for (let i = 0; i < 300; i++) {
+      // jump constantly while running right — the old exploit
+      evs.push(
+        ...step(sim, press({ right: true, jump: i % 30 < 12, jumpPressed: i % 30 === 0 })),
+      );
+    }
+    expect(evs.some((e) => e.type === "encounter")).toBe(true);
+    // cleared gates stay passable even mid-air
+    const sim2 = createSim(parseLevel(data), [
+      sim.level.entities.find((e) => e.spec.kind === "encounter")!.index,
+    ]);
+    const evs2 = runSteps(sim2, 400, { right: true });
+    expect(evs2.some((e) => e.type === "encounter")).toBe(false);
+  });
+
   it("falling off the map hurts and respawns rather than soft-locking", () => {
     const sim = createSim(
       parseLevel(lvl(["P....", "##...", ".....", "....."])),
