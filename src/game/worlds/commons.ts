@@ -22,6 +22,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
     objectives: [
       {
         id: "explain",
+        ai: {
+          goal: "PASS if the player asked you to explain any git/GitHub concept or command (rebase, merge, push, anything dev-related) — answer it well and concretely.",
+        },
         desc: "Ask Copilot to explain a command you've been typing on faith: git rebase",
         check: (v) => v.copilot.explained.some((e) => e.includes("rebase")),
         hints: ['the CLI has an explainer: gh copilot explain "git rebase"'],
@@ -32,6 +35,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
       },
       {
         id: "suggest",
+        ai: {
+          goal: "PASS if the player asked you to suggest how to do a task (e.g. undo a commit, create a branch) — include the actual command in your answer.",
+        },
         desc: "Ask it to SUGGEST how to undo your last commit",
         check: (v) => v.copilot.suggested.some((s) => s.includes("undo")),
         hints: [
@@ -97,6 +103,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
     objectives: [
       {
         id: "duel",
+        ai: {
+          goal: "PASS only if their message is a well-formed prompt containing all three: (1) a clear action/goal, (2) the language or stack (TypeScript/JS), and (3) a constraint on what must not change or break. Otherwise RETRY naming exactly what's missing.",
+        },
         desc: 'Win the prompt duel: prompt "..." scoring 3/3 (goal + stack + constraint)',
         check: (v) => v.copilot.promptPassed,
         hints: [
@@ -111,6 +120,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
       },
       {
         id: "iterate",
+        ai: {
+          goal: "PASS if this is a second, refined prompt that still contains goal + stack + constraint — they are practicing iteration. If it's their first attempt or missing a piece, RETRY.",
+        },
         desc: "Prompts are drafts too — fire one more refined prompt (any 3/3 again)",
         check: (v) =>
           v.copilot.promptPassed &&
@@ -206,6 +218,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
       },
       {
         id: "grounded",
+        ai: {
+          goal: "PASS if they ask a grounded question about billing.ts / the mysterious 1.3 markup in the charge function — i.e., a question about the code they shared with you. Answer it as if you can see the file (a charge function multiplying cents by 1.3).",
+        },
         desc: "Now ask a grounded question about the mystery markup (win the 2/2 duel)",
         check: (v) => v.copilot.promptPassed,
         hints: ['prompt "explain the markup in billing.ts"'],
@@ -274,6 +289,9 @@ export const COMMONS_ENCOUNTERS: EncounterDef[] = [
       },
       {
         id: "sharp",
+        ai: {
+          goal: "PASS only if their message asks to harden/fix the parser against bad input AND demands proof (tests, types, or validation). Otherwise RETRY naming the missing half.",
+        },
         desc: "Land the 3/3 prompt: goal + the failure mode + a quality bar",
         check: (v) => v.copilot.promptPassed,
         hints: [

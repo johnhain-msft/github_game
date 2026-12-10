@@ -13,7 +13,9 @@ import {
   type EncounterState,
 } from "../engine/encounter";
 import type { OutLine } from "../engine/shell";
+import { externalComplete } from "../engine/encounter";
 import { agentsUnlocked, hasPower, type SaveData } from "../engine/progress";
+import { aiChat, aiStatus, buildSystem, goalFor, parseGrade, type ChatMsg } from "./ai";
 import { worldOf } from "../game/worlds/registry";
 import { audio } from "./audio";
 import { renderSprite } from "./sprites";
@@ -37,6 +39,9 @@ export class Terminal {
   private onDone: ((r: TerminalResult) => void) | null = null;
   private totalHeartsLost = 0;
   private freeHintUsed = false;
+  private aiMode = false;
+  private aiBusy = false;
+  private convo: ChatMsg[] = [];
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -65,10 +70,18 @@ export class Terminal {
     this.totalHeartsLost = 0;
     this.freeHintUsed = false;
     this.st = startEncounter(def, hearts);
+    this.aiMode = def.world === "commons" && aiStatus().live;
+    this.aiBusy = false;
+    this.convo = [];
     this.build();
     this.root.classList.remove("hidden");
     audio.play("tense");
     for (const line of def.intro) this.print({ kind: "sys", text: line });
+    if (this.aiMode)
+      this.print({
+        kind: "ok",
+        text: `— your COPILOT is LIVE (${aiStatus().model}). Just talk to it like a person; commands still work. —`,
+      });
     this.print({
       kind: "sys",
       text: "— objectives appear above. type commands. 'hint' is free. ESC retreats. —",
@@ -212,11 +225,27 @@ export class Terminal {
     this.outEl.scrollTop = this.outEl.scrollHeight;
   }
 
+  private static COMMAND_WORDS = new Set([
+    "git", "gh", "ls", "cat", "echo", "touch", "rm", "pwd", "help", "hint",
+    "clear", "context", "instructions", "/tests", "/explain", "/fix",
+  ]);
+
+  private isFreeText(raw: string): boolean {
+    const first = raw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (first === "prompt") return true; // sim-mode habit: unwrap and just talk
+    return !Terminal.COMMAND_WORDS.has(first);
+  }
+
   private exec(raw: string, via?: string): void {
     const st = this.st;
     if (!st || st.done) return;
+    if (this.aiBusy) return;
     if (raw.trim() === "clear") {
       this.outEl.innerHTML = "";
+      return;
+    }
+    if (this.aiMode && raw.trim() !== "" && this.isFreeText(raw) && !via) {
+      void this.aiTurn(raw.trim().replace(/^prompt\s+/i, "").replace(/^"(.*)"$/s, "$1"));
       return;
     }
     if (via) this.print({ kind: "sim", text: `[${via}] $ ${raw}` });
@@ -260,6 +289,62 @@ export class Terminal {
     if (lines.some((l) => l.kind === "err")) audio.sfx("error");
     this.refresh();
     if (won) this.win();
+  }
+
+  /** one live-Copilot conversation turn: show, ask, grade, maybe complete */
+  private async aiTurn(text: string): Promise<void> {
+    const st = this.st!;
+    this.print({ kind: "out", text: `you ▸ ${text}` });
+    st.transcript.push(`you> ${text}`);
+    st.commandCount++;
+    this.aiBusy = true;
+    this.inputEl.disabled = true;
+    const thinking = document.createElement("div");
+    thinking.className = "tl tl-sim";
+    thinking.textContent = "COPILOT is thinking…";
+    this.outEl.appendChild(thinking);
+    this.outEl.scrollTop = this.outEl.scrollHeight;
+    try {
+      const obj = currentObjective(st);
+      const system = buildSystem(goalFor(obj?.desc ?? "", obj?.ai?.goal), st.def.enemy.name);
+      this.convo.push({ role: "user", content: text });
+      const res = await aiChat([{ role: "system", content: system }, ...this.convo.slice(-10)]);
+      const graded = parseGrade(res.content);
+      thinking.remove();
+      for (const line of graded.text.split("\n"))
+        if (line.trim()) this.print({ kind: "sim", text: `COPILOT ▸ ${line}` });
+      if (res.tokens) this.print({ kind: "sys", text: `  (≈${res.tokens} Copilot tokens)` });
+      this.convo.push({ role: "assistant", content: graded.text });
+      st.transcript.push(`copilot> ${graded.text.slice(0, 200)}`);
+      if (graded.grade === "pass" && obj?.ai) {
+        audio.sfx("objective");
+        this.pulse();
+        const turn = externalComplete(st);
+        for (const l of turn.lines) this.print(l);
+        let won = false;
+        for (const ev of turn.events) {
+          if (ev.type === "objectiveDone") audio.sfx("objective");
+          if (ev.type === "win") won = true;
+        }
+        this.refresh();
+        if (won) this.win();
+      } else if (graded.grade === "retry" && graded.nudge) {
+        this.print({ kind: "hint", text: `☆ ${graded.nudge}` });
+        this.refresh();
+      }
+    } catch (e) {
+      thinking.remove();
+      this.print({
+        kind: "hint",
+        text: `☆ copilot connection hiccup (${(e as Error).message}) — say it again?`,
+      });
+    } finally {
+      this.aiBusy = false;
+      if (!this.st?.done) {
+        this.inputEl.disabled = false;
+        this.inputEl.focus();
+      }
+    }
   }
 
   private pulse(): void {

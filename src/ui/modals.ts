@@ -74,6 +74,36 @@ export class Modals {
     return b;
   }
 
+  /** two-button decision dialogue */
+  confirm(
+    title: string,
+    pages: string[],
+    yesLabel: string,
+    noLabel: string,
+    onYes: () => void,
+    onNo?: () => void,
+  ): void {
+    const { box, close } = this.shell(title);
+    for (const pg of pages) {
+      const t = document.createElement("div");
+      t.className = "modal-text";
+      t.textContent = pg;
+      box.appendChild(t);
+    }
+    box.appendChild(
+      this.btn(yesLabel, () => {
+        close();
+        onYes();
+      }),
+    );
+    box.appendChild(
+      this.btn(noLabel, () => {
+        close();
+        onNo?.();
+      }),
+    );
+  }
+
   /** paged dialogue; resolves when the last page is dismissed */
   dialogue(title: string, pages: string[], onEnd?: () => void): void {
     const { box, close } = this.shell(title);

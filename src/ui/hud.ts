@@ -18,6 +18,7 @@ export class Hud {
   private whereEl!: HTMLElement;
   private soundBtn!: HTMLButtonElement;
   private questEl!: HTMLElement;
+  private aiEl!: HTMLElement;
 
   constructor(parent: HTMLElement, onMap: () => void, onHelp: () => void) {
     this.root = document.createElement("div");
@@ -30,6 +31,7 @@ export class Hud {
       <span class="hud-where"></span>
       <span class="hud-quest hidden"></span>
       <span class="hud-right">
+        <span class="hud-ai" title="Copilot Commons AI link"></span>
         <button class="hud-btn hud-help" title="how to play">?</button>
         <button class="hud-btn hud-map" title="travel (M)">MAP</button>
         <button class="hud-btn hud-sound" title="sound"></button>
@@ -43,6 +45,7 @@ export class Hud {
     this.whereEl = this.root.querySelector(".hud-where")!;
     this.soundBtn = this.root.querySelector(".hud-sound")!;
     this.questEl = this.root.querySelector(".hud-quest")!;
+    this.aiEl = this.root.querySelector(".hud-ai")!;
     this.root.querySelector(".hud-map")!.addEventListener("click", onMap);
     this.root.querySelector(".hud-help")!.addEventListener("click", onHelp);
     this.soundBtn.addEventListener("click", () => {
@@ -54,6 +57,14 @@ export class Hud {
 
   private syncSound(): void {
     this.soundBtn.textContent = audio.isMuted ? "🔇" : "🔊";
+  }
+
+  setAi(live: boolean, model: string): void {
+    this.aiEl.textContent = live ? "AI ●" : "AI ○";
+    this.aiEl.className = "hud-ai" + (live ? " live" : "");
+    this.aiEl.title = live
+      ? `Copilot link LIVE (${model}) — the Commons talks to real GitHub Copilot`
+      : "Copilot link offline — the Commons is sealed (launch with play-ai.mjs)";
   }
 
   setQuest(text: string | null): void {

@@ -49,12 +49,31 @@ shut down SLOPBOT 9000 with grounded, constrained prompting.
 - Player-named protagonist; avatar (skin/hair/style/jacket + unlockable
   cosmetics) and all language are gender-neutral.
 
+## Live Copilot mode (the Commons)
+
+The Copilot Commons talks to the **real GitHub Copilot API** — you just chat
+naturally ("hey, what does rebase actually do?") and the model answers in
+character AND grades the training objective. No incantations, no canned text.
+
+```bash
+npm run build
+node play-ai.mjs        # or double-click "Play with AI.command"
+# → http://localhost:8731
+```
+
+The companion server tunnels through your existing `gh auth login` session
+(or `GITHUB_TOKEN`) — no keys ever touch the browser. Without it, the Commons
+gate is mist-sealed with instructions, and the game warns before linking that
+conversations spend real Copilot quota (per-reply token counts are shown).
+The other two districts are fully offline either way.
+
 ## Honest simulation
 
 Terminal combat validates commands against real state machines — a simulated
 git repository (commits, branches, three-way merges, conflicts, remotes), a
 simulated GitHub (repos, roles, teams, protection, PRs, security toggles),
-and a prompt-rubric engine. Output mirrors real git/gh; anywhere the sim
+and — when no live Copilot is linked — a prompt-rubric engine for tests and
+CI. Output mirrors real git/gh; anywhere the sim
 simplifies, it prints a dim `(sim)` note naming the real-world equivalent —
 the game never silently teaches a wrong command.
 

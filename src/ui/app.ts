@@ -50,6 +50,7 @@ import {
   validateContent,
   worldOf,
 } from "../game/worlds/registry";
+import { aiStatus, probeAi } from "./ai";
 import { audio } from "./audio";
 import { Hud } from "./hud";
 import { Modals } from "./modals";
@@ -128,6 +129,8 @@ export class App {
     window.addEventListener("keyup", (e) => this.onKey(e, false));
     audio.init();
     audio.play("title");
+    void probeAi().then((st) => this.hud.setAi(st.live, st.model));
+    this.hud.setAi(false, "");
     this.installDebugHandles();
     requestAnimationFrame((t) => {
       this.last = t;
@@ -409,8 +412,42 @@ export class App {
       return;
     }
     const world = worldOf(target);
-    if (world)
-      this.modals.levelSelect(world, this.save, (lid) => this.enterLevel(lid));
+    if (!world) return;
+    if (target === "commons") {
+      const ai = aiStatus();
+      if (!ai.live) {
+        this.modals.dialogue("🌫 THE COMMONS IS MIST-SEALED", [
+          "Drifting mist seals the gate. A brass plaque reads:",
+          '"THE COMMONS RUNS ON A LIVE COPILOT. BRING ONE."',
+          "This district talks to the REAL GitHub Copilot — so it needs your GitHub login.",
+          "To open it: quit, then launch the game with the AI companion —",
+          "    node play-ai.mjs      (or double-click 'Play with AI.command')",
+          "It uses your existing `gh auth login` session. No keys, no copy-paste.",
+          "Fair warning: conversations there spend real GitHub Copilot quota.",
+          "The other districts work fully offline. The mist is patient.",
+        ]);
+        return;
+      }
+      if (!this.save.flags.ai_consent) {
+        this.modals.confirm(
+          "⚡ LIVE COPILOT LINK",
+          [
+            `The mist parts. A live Copilot hums at your shoulder (model: ${ai.model}).`,
+            "In this district you talk to the REAL GitHub Copilot API through your own GitHub login.",
+            "Every conversation spends real Copilot quota from your account. Your call.",
+          ],
+          "I UNDERSTAND — LINK IT ▸",
+          "NOT NOW",
+          () => {
+            this.save.flags.ai_consent = true;
+            this.persist();
+            this.modals.levelSelect(world, this.save, (lid) => this.enterLevel(lid));
+          },
+        );
+        return;
+      }
+    }
+    this.modals.levelSelect(world, this.save, (lid) => this.enterLevel(lid));
   }
 
   openEncounter(encounterId: string, entityIndex: number): void {

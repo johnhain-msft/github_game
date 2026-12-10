@@ -30,6 +30,8 @@ export interface Objective {
   credit?: string[];
   /** world reaction when this objective completes (e.g. a teammate pushes) */
   onDone?: (vms: VMs) => void;
+  /** live-AI mode: what the grader accepts as success for free-text conversation */
+  ai?: { goal: string };
   xp: number;
 }
 
@@ -121,6 +123,41 @@ export function startEncounter(
   };
 }
 
+/** apply one objective completion: damage, xp, credit, teach, world reaction */
+function completeCurrent(st: EncounterState, lines: OutLine[], events: EncEvent[]): void {
+  const obj = currentObjective(st);
+  if (!obj) return;
+  st.enemyHp--;
+  st.xpEarned += obj.xp;
+  if (obj.credit) st.creditEarned.push(...obj.credit);
+  events.push({ type: "objectiveDone", index: st.current, xp: obj.xp });
+  events.push({ type: "damage", hp: st.enemyHp, maxHp: st.maxHp });
+  if (obj.teach) lines.push(L("sys", `» ${obj.teach}`));
+  obj.onDone?.(st.vms);
+  st.current++;
+  st.hintTier = 0;
+  st.errStreak = 0;
+}
+
+/** Live-AI path: the grader (not a state check) passed the current objective. */
+export function externalComplete(st: EncounterState): EncTurn {
+  const lines: OutLine[] = [];
+  const events: EncEvent[] = [];
+  if (st.done || st.downed) return { lines, events };
+  completeCurrent(st, lines, events);
+  // follow-on objectives whose state checks already hold complete too
+  let obj = currentObjective(st);
+  while (obj && obj.check(st.vms)) {
+    completeCurrent(st, lines, events);
+    obj = currentObjective(st);
+  }
+  if (st.current >= st.def.objectives.length && !st.done) {
+    st.done = true;
+    events.push({ type: "win", xp: st.xpEarned });
+  }
+  return { lines, events };
+}
+
 export function currentObjective(st: EncounterState): Objective | null {
   return st.def.objectives[st.current] ?? null;
 }
@@ -155,16 +192,7 @@ export function encounterCommand(st: EncounterState, raw: string): EncTurn {
   let obj = currentObjective(st);
   while (obj && obj.check(st.vms)) {
     progressed = true;
-    st.enemyHp--;
-    st.xpEarned += obj.xp;
-    if (obj.credit) st.creditEarned.push(...obj.credit);
-    events.push({ type: "objectiveDone", index: st.current, xp: obj.xp });
-    events.push({ type: "damage", hp: st.enemyHp, maxHp: st.maxHp });
-    if (obj.teach) lines.push(L("sys", `» ${obj.teach}`));
-    obj.onDone?.(st.vms);
-    st.current++;
-    st.hintTier = 0;
-    st.errStreak = 0;
+    completeCurrent(st, lines, events);
     obj = currentObjective(st);
   }
 

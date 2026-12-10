@@ -239,3 +239,34 @@ describe("forgiveness layer", () => {
     expect(drone.world).toBe("hub");
   });
 });
+
+describe("live-AI grading plumbing", () => {
+  it("parseGrade handles PASS, RETRY with nudge, and sloppy output", async () => {
+    const { parseGrade, goalFor } = await import("../src/ui/ai");
+    const p = parseGrade("Great prompt!\nGRADE: PASS");
+    expect(p.grade).toBe("pass");
+    expect(p.text).toBe("Great prompt!");
+    const r = parseGrade("Almost.\nGRADE: RETRY — name the language");
+    expect(r.grade).toBe("retry");
+    expect(r.nudge).toContain("language");
+    const sloppy = parseGrade("just chatting, no grade line");
+    expect(sloppy.grade).toBeNull();
+    expect(goalFor("Run git init", undefined)).toContain("RETRY");
+    expect(goalFor("x", "PASS if polite")).toBe("PASS if polite");
+  });
+
+  it("externalComplete advances, damages, credits, and can win the fight", async () => {
+    const { startEncounter, externalComplete } = await import("../src/engine/encounter");
+    const { ALL_ENCOUNTERS } = await import("../src/game/worlds/registry");
+    const st = startEncounter(ALL_ENCOUNTERS["c-meet"], 3);
+    expect(st.enemyHp).toBe(2);
+    const t1 = externalComplete(st); // grader passed "explain"
+    expect(st.current).toBe(1);
+    expect(st.enemyHp).toBe(1);
+    expect(t1.events.some((e) => e.type === "objectiveDone")).toBe(true);
+    const t2 = externalComplete(st); // grader passed "suggest" → win
+    expect(st.done).toBe(true);
+    expect(t2.events.some((e) => e.type === "win")).toBe(true);
+    expect(st.xpEarned).toBe(30);
+  });
+});

@@ -119,6 +119,15 @@ body {
   border-color: var(--blue);
   color: var(--blue);
 }
+.hud-ai {
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 1px;
+  align-self: center;
+}
+.hud-ai.live {
+  color: var(--gold);
+}
 .hud-quest {
   position: absolute;
   top: 34px;
