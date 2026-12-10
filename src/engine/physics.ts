@@ -287,7 +287,9 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
   for (const e of sim.level.entities) {
     if (sim.used.has(e.index)) continue;
     const c = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
-    const reach = e.spec.kind === "coin" && p.magnet ? 44 : 16;
+    // interactables answer from the adjacent tile (you talk BESIDE people, not from inside them)
+    const interactable = ["door", "sign", "npc", "shop", "mirror", "shelf"].includes(e.spec.kind);
+    const reach = e.spec.kind === "coin" && p.magnet ? 44 : interactable ? 26 : 16;
     const touching = overlaps(p.pos, p.w, p.h, c, reach, reach);
     if (!touching) continue;
     const s = e.spec;
