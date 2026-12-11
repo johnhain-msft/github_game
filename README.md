@@ -8,6 +8,13 @@ take over the software marketplace.
 Built for a hackathon, with permission from GitHub and Microsoft. Private
 while under judging.
 
+![Gameplay demo: the prologue quest beacons, Main Street, and the first terminal fight](docs/demo.gif)
+
+_(~48-second loop: new game → quest beacons point the way → the Recruiter and
+Mona on Main Street → the training drone teaches terminal combat. Note the
+✎ NEW SKILL walkthrough that appears the first time `git init` is expected —
+mastered skills drop the hand-holding.)_
+
 ## The pitch
 
 You are a junior developer fresh out of college, trying to land a job and move
@@ -46,6 +53,25 @@ shut down SLOPBOT 9000 with grounded, constrained prompting.
 - **Lessons are unskippable, provably**: an unbeaten Syndicate agent is a
   solid wall across the corridor. The test suite asserts the exit is
   unreachable while gates stand and reachable once they fall.
+- **A street that answers back**: a recurring cast with dialogue staged
+  against your progress — Mona, whose archived team's barricade notes you
+  literally `git pull` in the Versionia boss fight; Dex, the classmate who
+  licensed Syndicate agents (and slowly regrets it); Roy, the last human-run
+  shop; Mom's notes on your bed, warming with every reference letter. Clear
+  a district and the Syndicate posts an escalating threat notice on Main
+  Street. The stakes have faces.
+- **Puzzle vaults, locals & easter eggs**: every district hides an optional
+  treasure vault guarded by a puzzle boss — the Detached HEAD, the Phantom
+  Admin, the Prompt Sphinx — whose fights teach nothing new and instead make
+  you APPLY what you've learned (read another branch's history, audit an
+  access list, ask one perfect question). District locals (a ghost archivist,
+  a terrified intern, a prompt gardener) react as their home district is
+  freed, secret signs reward explorers, and the terminal answers the
+  classics: try `vim`, `sl`, `git blame`, or `sudo make me a sandwich`.
+- **Original chiptune soundtrack, composed in code**: every track and jingle
+  is written note-by-note in `src/ui/audio.ts` (WebAudio, zero audio files).
+  Nothing sampled, nothing licensed, nothing borrowed — and a comment in the
+  file makes originality a standing rule for contributors.
 - Player-named protagonist; avatar (skin/hair/style/jacket + unlockable
   cosmetics) and all language are gender-neutral.
 
@@ -66,6 +92,21 @@ The companion server tunnels through your existing `gh auth login` session
 gate is mist-sealed with instructions, and the game warns before linking that
 conversations spend real Copilot quota (per-reply token counts are shown).
 The other two districts are fully offline either way.
+
+**No relaunch needed**: you can start `play-ai.mjs` while the game is already
+open — from `npm run dev`, the offline double-click build, anything. The game
+re-probes every few seconds; when the companion appears (default
+`localhost:8731`, or `?ai=<port>` in the game URL for a custom `PTS_PORT`),
+the AI dot lights up, a toast announces it, and the mist lifts in place. The
+companion only answers pages on localhost / `file://`, and your token never
+leaves the server process.
+
+**Guided setup, in-game**: click the `AI ○` dot in the HUD (or walk into the
+mist-sealed Commons gate) for a setup wizard with copy-paste commands —
+`git clone … && node github_game/play-ai.mjs`, then `gh auth login` if needed.
+The companion has zero npm dependencies, so there is no install or build step.
+The checklist ticks itself off live as each piece comes up: companion detected
+→ login detected → mist lifts.
 
 ## Honest simulation
 

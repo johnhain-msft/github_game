@@ -321,6 +321,73 @@ export const OCTOTOWER_ENCOUNTERS: EncounterDef[] = [
       "gh security audit -R flagship",
     ],
   },
+  {
+    id: "o-intruder",
+    world: "octotower",
+    enemy: ENEMIES.phantomAdmin,
+    intro: [
+      "A storage room the floor plan doesn't show. Inside: a server named vault-infra, and a cold spot.",
+      "THE PHANTOM ADMIN: \"Check the logs. Go on. You won't find me being ADDED. I've always been here.\"",
+      "(optional vault — treasure behind an access review. No new commands; just your judgment.)",
+    ],
+    setup: (v) => {
+      const r = v.hub.mkRepo("vault-infra", "private");
+      r.collaborators["mona"] = "write";
+      r.collaborators["ghost-0x0"] = "admin";
+    },
+    objectives: [
+      {
+        id: "audit",
+        desc: "Something is IN vault-infra that shouldn't be. Find out who holds keys.",
+        check: (v) => ran(v, "gh collab list"),
+        hints: [
+          "an access review starts with the access list.",
+          "type: gh collab list -R vault-infra",
+        ],
+        teach:
+          "there it is: an admin nobody can vouch for. The list never lies; people just stop reading it.",
+        credit: ["gh collab list"],
+        xp: 15,
+      },
+      {
+        id: "exorcise",
+        desc: "Exorcise the phantom: remove the collaborator you can't explain",
+        check: (v) => !v.hub.repos["vault-infra"]?.collaborators["ghost-0x0"],
+        hints: [
+          "the list told you its name.",
+          "type: gh collab remove ghost-0x0 -R vault-infra",
+        ],
+        teach:
+          "unknown admin = incident. Remove first, hold the funeral later.",
+        credit: ["gh collab remove"],
+        xp: 25,
+      },
+      {
+        id: "seal",
+        desc: "Seal the door it came through: protect main (1 review, no force pushes)",
+        check: (v) => {
+          const p = v.hub.repos["vault-infra"]?.protection;
+          return !!p && p.requiredReviews >= 1 && p.blockForcePush;
+        },
+        hints: [
+          "you sealed a branch like this on floor 30.",
+          "type: gh protect main --require-reviews 1 --block-force-push -R vault-infra",
+        ],
+        teach: "a phantom can't haunt a branch that logs every entrance.",
+        credit: ["gh protect"],
+        xp: 25,
+      },
+    ],
+    outro: [
+      'THE PHANTOM ADMIN flickers. "revoked…? but I was… I was never…" Exactly. It never was.',
+      "The cold spot warms. The storage room's lockers click open.",
+    ],
+    solution: [
+      "gh collab list -R vault-infra",
+      "gh collab remove ghost-0x0 -R vault-infra",
+      "gh protect main --require-reviews 1 --block-force-push -R vault-infra",
+    ],
+  },
 ];
 
 const W = "octotower";
@@ -339,7 +406,7 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
     map: [
       "########################################",
       "#.........,..#........,,....#.....,,...#",
-      "#.....,,.....#....=,........#..,,......#",
+      "#.....,,p....#....=,........#..,,......#",
       "#.P,,.s......#.,,...........#.....X....#",
       "#...........,#....o.....,,..!.......=,.#",
       "#.......=,...#.......,,.....#....,,....#",
@@ -364,6 +431,11 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
       b: { kind: "bot", bot: "camby", range: 3 },
       A: { kind: "encounter", encounterId: "o-visibility" },
       X: { kind: "exit" },
+      p: {
+        kind: "npc",
+        npc: "pip",
+        text: ['PIP: "first week! please don\'t make me click anything."'],
+      },
       s: {
         kind: "sign",
         text: [
@@ -396,10 +468,10 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
       "#...,,...........,...........,,........#",
       "#,,..........,,...........,...........,#",
       "#####B!############!############!#######",
-      "#......,...........,,..........,,......#",
-      "#..,,..........=,..........&,,.........#",
-      "#,..........o,..........=,..........&,,#",
-      "#.......&,,.........b,,..........X,....#",
+      "#......,######.....,,..........,,......#",
+      "#..,,...#ogoo#.=,..........&,,.........#",
+      "#,......#o.oo#..........=,..........&,,#",
+      "#.......##I###......b,,..........X,....#",
       "#.....,...........,,..........,,.......#",
       "########################################",
     ],
@@ -409,7 +481,16 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
       c: { kind: "checkpoint" },
       b: { kind: "bot", bot: "camby", range: 2 },
       B: { kind: "encounter", encounterId: "o-leech" },
+      I: { kind: "encounter", encounterId: "o-intruder" },
       X: { kind: "exit" },
+      g: {
+        kind: "sign",
+        text: [
+          "STORAGE ROOM MANIFEST:",
+          "1 (one) retired server. 0 (zero) authorized admins. ∞ (infinite) plausible deniability.",
+          "(someone has drawn a tiny ghost wearing a badge. it has been crossed out. twice.)",
+        ],
+      },
       s: {
         kind: "sign",
         text: [
@@ -488,7 +569,7 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
       "#####!############!############!#Z######",
       "#,,..........,,...........,...........,#",
       "#.........,,..........,,..........=,...#",
-      "#.....=,...........,,..o.......,,......#",
+      "#.ho..=,...........,,..o.......,,......#",
       "#..,,....b......,...........,b.........#",
       "#,..........,,..o.......=,..........X,,#",
       "#........,,..........,,...........,....#",
@@ -502,6 +583,13 @@ export const OCTOTOWER_LEVELS: LevelData[] = [
       b: { kind: "bot", bot: "golemite", range: 3 },
       Z: { kind: "encounter", encounterId: "o-boss" },
       X: { kind: "exit" },
+      h: {
+        kind: "sign",
+        text: [
+          "a tiny shrine: a ceramic octocat and eight sticky notes, all reading 'protect main'.",
+          "someone has left it a coin. the octocat seems happy.",
+        ],
+      },
       s: {
         kind: "sign",
         text: [

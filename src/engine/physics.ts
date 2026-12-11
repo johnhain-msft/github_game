@@ -7,7 +7,13 @@
  */
 
 import { createRng, type Rng } from "./rng";
-import { TILE, type ParsedLevel, isSolidTile, isWalkableTile, tileAt } from "./tilemap";
+import {
+  TILE,
+  type ParsedLevel,
+  isSolidTile,
+  isWalkableTile,
+  tileAt,
+} from "./tilemap";
 import type { Facing, InputSample, StepEvent, Vec } from "./types";
 
 export const DT = 1 / 60;
@@ -68,6 +74,8 @@ const DIRS: Vec[] = [
 export interface SimOpts {
   speedMul?: number;
   magnet?: boolean;
+  /** coin entity indexes already collected in a previous visit — never respawn */
+  takenCoins?: Iterable<number>;
 }
 
 export function createSim(
@@ -108,7 +116,7 @@ export function createSim(
       magnet: opts.magnet ?? false,
     },
     bots,
-    used: new Set(),
+    used: new Set(opts.takenCoins ?? []),
     cleared: clearedSet,
     gateTiles,
     checkpoint: { ...level.spawn },
@@ -288,15 +296,23 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
     if (sim.used.has(e.index)) continue;
     const c = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
     // interactables answer from the adjacent tile (you talk BESIDE people, not from inside them)
-    const interactable = ["door", "sign", "npc", "shop", "mirror", "shelf"].includes(e.spec.kind);
-    const reach = e.spec.kind === "coin" && p.magnet ? 44 : interactable ? 26 : 16;
+    const interactable = [
+      "door",
+      "sign",
+      "npc",
+      "shop",
+      "mirror",
+      "shelf",
+    ].includes(e.spec.kind);
+    const reach =
+      e.spec.kind === "coin" && p.magnet ? 44 : interactable ? 26 : 16;
     const touching = overlaps(p.pos, p.w, p.h, c, reach, reach);
     if (!touching) continue;
     const s = e.spec;
     switch (s.kind) {
       case "coin":
         sim.used.add(e.index);
-        ev.push({ type: "coin", at: c });
+        ev.push({ type: "coin", at: c, index: e.index });
         break;
       case "checkpoint":
         sim.used.add(e.index);

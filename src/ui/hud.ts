@@ -20,7 +20,12 @@ export class Hud {
   private questEl!: HTMLElement;
   private aiEl!: HTMLElement;
 
-  constructor(parent: HTMLElement, onMap: () => void, onHelp: () => void) {
+  constructor(
+    parent: HTMLElement,
+    onMap: () => void,
+    onHelp: () => void,
+    onAi: () => void,
+  ) {
     this.root = document.createElement("div");
     this.root.id = "hud";
     this.root.innerHTML = `
@@ -31,7 +36,7 @@ export class Hud {
       <span class="hud-where"></span>
       <span class="hud-quest hidden"></span>
       <span class="hud-right">
-        <span class="hud-ai" title="Copilot Commons AI link"></span>
+        <button class="hud-ai" title="Copilot Commons AI link"></button>
         <button class="hud-btn hud-help" title="how to play">?</button>
         <button class="hud-btn hud-map" title="travel (M)">MAP</button>
         <button class="hud-btn hud-sound" title="sound"></button>
@@ -48,6 +53,7 @@ export class Hud {
     this.aiEl = this.root.querySelector(".hud-ai")!;
     this.root.querySelector(".hud-map")!.addEventListener("click", onMap);
     this.root.querySelector(".hud-help")!.addEventListener("click", onHelp);
+    this.aiEl.addEventListener("click", onAi);
     this.soundBtn.addEventListener("click", () => {
       audio.toggleMute();
       this.syncSound();
@@ -64,7 +70,7 @@ export class Hud {
     this.aiEl.className = "hud-ai" + (live ? " live" : "");
     this.aiEl.title = live
       ? `Copilot link LIVE (${model}) — the Commons talks to real GitHub Copilot`
-      : "Copilot link offline — the Commons is sealed (launch with play-ai.mjs)";
+      : "Copilot link offline — click for guided setup (no restart needed)";
   }
 
   setQuest(text: string | null): void {

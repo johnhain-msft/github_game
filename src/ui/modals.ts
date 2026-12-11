@@ -23,12 +23,19 @@ import {
   shopStock,
   slotOf,
 } from "../game/rewards";
-import { toggleEquip, togglePlaced, unlockCosmetic, unlockDecor } from "../engine/progress";
+import {
+  toggleEquip,
+  togglePlaced,
+  unlockCosmetic,
+  unlockDecor,
+} from "../engine/progress";
 import { audio } from "./audio";
 import { SKINS, HAIRS, JACKETS, renderDev } from "./sprites";
+import { setupSteps, type AiStatus } from "./ai";
 
 export class Modals {
   private root: HTMLElement;
+  private aiSetupRender: ((st: AiStatus) => void) | null = null;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -41,6 +48,7 @@ export class Modals {
   }
 
   closeAll(): void {
+    this.aiSetupRender = null;
     this.root.innerHTML = "";
   }
 
@@ -127,6 +135,77 @@ export class Modals {
     next.focus();
   }
 
+  /**
+   * Guided live-Copilot setup. The game can't run anything on the player's
+   * machine, so it coordinates instead: copy-paste commands plus a checklist
+   * that ticks itself off as the probe loop (aiTick) sees progress.
+   */
+  aiSetup(st: AiStatus): void {
+    const { box, close } = this.shell("⚡ LINK A LIVE COPILOT");
+    const intro = document.createElement("div");
+    intro.className = "modal-text dim";
+    intro.textContent =
+      "The Commons talks to the REAL GitHub Copilot through your own GitHub login — " +
+      "conversations there spend real Copilot quota. Everything below happens on YOUR machine; " +
+      "this page never sees a key. Leave this open: it updates by itself.";
+    box.appendChild(intro);
+    const list = document.createElement("div");
+    list.className = "setup-list";
+    box.appendChild(list);
+
+    const render = (s: AiStatus): void => {
+      list.textContent = "";
+      for (const step of setupSteps(s)) {
+        const row = document.createElement("div");
+        row.className = `setup-step ${step.state}`;
+        const head = document.createElement("div");
+        head.className = "setup-head";
+        head.textContent =
+          (step.state === "done" ? "✓ " : step.state === "now" ? "▸ " : "○ ") +
+          step.label;
+        row.appendChild(head);
+        const detail = document.createElement("div");
+        detail.className = "setup-detail";
+        detail.textContent = step.detail;
+        row.appendChild(detail);
+        for (const cmd of step.cmds) {
+          const line = document.createElement("div");
+          line.className = "setup-cmd";
+          const code = document.createElement("code");
+          code.textContent = cmd;
+          line.appendChild(code);
+          line.appendChild(
+            this.btn(
+              "COPY",
+              () => {
+                void navigator.clipboard?.writeText(cmd).catch(() => {
+                  // clipboard blocked (odd context) — select it for manual copy
+                  getSelection()?.selectAllChildren(code);
+                });
+              },
+              "modal-btn copy-btn",
+            ),
+          );
+          row.appendChild(line);
+        }
+        list.appendChild(row);
+      }
+    };
+    render(st);
+    this.aiSetupRender = render;
+    box.appendChild(
+      this.btn("CLOSE", () => {
+        this.aiSetupRender = null;
+        close();
+      }),
+    );
+  }
+
+  /** re-render the setup wizard (if open) with a fresh probe result */
+  aiTick(st: AiStatus): void {
+    this.aiSetupRender?.(st);
+  }
+
   /** intro: name + avatar picker. Avatar options are palettes, never genders. */
   intro(save: SaveData, onDone: () => void): void {
     const { box, close } = this.shell("NEW DEV REGISTRATION");
@@ -149,7 +228,17 @@ export class Modals {
       const ctx = preview.getContext("2d")!;
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, 16, 16);
-      ctx.drawImage(renderDev("down", save.avatar, save.cosmetics.equipped.map((id) => cosmeticById(id)?.sprite ?? "").filter(Boolean)), 0, 0);
+      ctx.drawImage(
+        renderDev(
+          "down",
+          save.avatar,
+          save.cosmetics.equipped
+            .map((id) => cosmeticById(id)?.sprite ?? "")
+            .filter(Boolean),
+        ),
+        0,
+        0,
+      );
     };
     const row = (
       label: string,
@@ -527,7 +616,12 @@ export class Modals {
       ctx.drawImage(renderDev("down", save.avatar, equippedSprites()), 0, 0);
     };
     box.appendChild(preview);
-    const mkrow = (label: string, count: number, get: () => number, set: (v: number) => void) => {
+    const mkrow = (
+      label: string,
+      count: number,
+      get: () => number,
+      set: (v: number) => void,
+    ) => {
       const r = document.createElement("div");
       r.className = "avatar-row";
       const l = document.createElement("span");
@@ -548,10 +642,30 @@ export class Modals {
       return r;
     };
     box.append(
-      mkrow("skin", SKINS.length, () => save.avatar.skin, (v) => (save.avatar.skin = v)),
-      mkrow("hair", HAIRS.length, () => save.avatar.hair, (v) => (save.avatar.hair = v)),
-      mkrow("jacket", JACKETS.length, () => save.avatar.jacket, (v) => (save.avatar.jacket = v)),
-      mkrow("style", 3, () => save.avatar.style, (v) => (save.avatar.style = v)),
+      mkrow(
+        "skin",
+        SKINS.length,
+        () => save.avatar.skin,
+        (v) => (save.avatar.skin = v),
+      ),
+      mkrow(
+        "hair",
+        HAIRS.length,
+        () => save.avatar.hair,
+        (v) => (save.avatar.hair = v),
+      ),
+      mkrow(
+        "jacket",
+        JACKETS.length,
+        () => save.avatar.jacket,
+        (v) => (save.avatar.jacket = v),
+      ),
+      mkrow(
+        "style",
+        3,
+        () => save.avatar.style,
+        (v) => (save.avatar.style = v),
+      ),
     );
     const title = document.createElement("div");
     title.className = "modal-title";
@@ -562,7 +676,8 @@ export class Modals {
     if (!save.cosmetics.unlocked.length) {
       const d = document.createElement("div");
       d.className = "modal-text dim";
-      d.textContent = "Nothing yet — every cleared level awards gear, and the merchant sells more.";
+      d.textContent =
+        "Nothing yet — every cleared level awards gear, and the merchant sells more.";
       box.appendChild(d);
     }
     for (const id of save.cosmetics.unlocked) {
@@ -600,12 +715,25 @@ export class Modals {
     list.className = "level-list";
     const stock = shopStock();
     const items = [
-      ...stock.cosmetics.map((c) => ({ id: c.id, name: `${c.name} (wear)`, source: c.source, kind: "c" as const })),
-      ...stock.decor.map((d) => ({ id: d.id, name: `${d.name} (room)`, source: d.source, kind: "d" as const })),
+      ...stock.cosmetics.map((c) => ({
+        id: c.id,
+        name: `${c.name} (wear)`,
+        source: c.source,
+        kind: "c" as const,
+      })),
+      ...stock.decor.map((d) => ({
+        id: d.id,
+        name: `${d.name} (room)`,
+        source: d.source,
+        kind: "d" as const,
+      })),
     ];
     for (const item of items) {
       const price = priceOf(item.source);
-      const owned = item.kind === "c" ? save.cosmetics.unlocked.includes(item.id) : save.decor.unlocked.includes(item.id);
+      const owned =
+        item.kind === "c"
+          ? save.cosmetics.unlocked.includes(item.id)
+          : save.decor.unlocked.includes(item.id);
       const row = document.createElement("div");
       row.className = "level-row";
       const label = document.createElement("span");
@@ -647,7 +775,8 @@ export class Modals {
     const { box, close } = this.shell("DECORATE YOUR ROOM");
     const intro = document.createElement("div");
     intro.className = "modal-text dim";
-    intro.textContent = "Every cleared level earns a decoration. Place them, rearrange your pride.";
+    intro.textContent =
+      "Every cleared level earns a decoration. Place them, rearrange your pride.";
     box.appendChild(intro);
     const list = document.createElement("div");
     list.className = "level-list";

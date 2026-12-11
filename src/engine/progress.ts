@@ -53,12 +53,14 @@ export interface SaveData {
   trophies: Record<string, TrophyData>;
   /** levelId -> cleared encounter entity indexes (gates stay open on re-entry) */
   clearedGates: Record<string, number[]>;
+  /** levelId -> coin entity indexes collected. Coins exist ONCE — no respawn farming */
+  coinsTaken: Record<string, number[]>;
   flags: Record<string, boolean>;
   sound: boolean;
   seenIntro: boolean;
 }
 
-export const SAVE_V = 2;
+export const SAVE_V = 3;
 
 export function newSave(): SaveData {
   return {
@@ -76,6 +78,7 @@ export function newSave(): SaveData {
     guiUnlocked: [],
     trophies: {},
     clearedGates: {},
+    coinsTaken: {},
     flags: {},
     sound: true,
     seenIntro: false,
@@ -89,6 +92,7 @@ export function migrateSave(raw: unknown): SaveData {
   const r = raw as Partial<SaveData>;
   const s = { ...base, ...r };
   // v1 -> v2: nested reward structures and the hair-style field arrived
+  // v2 -> v3: coinsTaken arrived (defaulted by the base spread above)
   s.avatar = { ...base.avatar, ...r.avatar };
   s.cosmetics = { ...base.cosmetics, ...r.cosmetics };
   s.decor = { ...base.decor, ...r.decor };
@@ -104,14 +108,20 @@ export function unlockCosmetic(save: SaveData, id: string): boolean {
   return true;
 }
 
-export function toggleEquip(save: SaveData, id: string, slotOf: (id: string) => string): void {
+export function toggleEquip(
+  save: SaveData,
+  id: string,
+  slotOf: (id: string) => string,
+): void {
   if (!save.cosmetics.unlocked.includes(id)) return;
   if (save.cosmetics.equipped.includes(id)) {
     save.cosmetics.equipped = save.cosmetics.equipped.filter((e) => e !== id);
     return;
   }
   const slot = slotOf(id);
-  save.cosmetics.equipped = save.cosmetics.equipped.filter((e) => slotOf(e) !== slot);
+  save.cosmetics.equipped = save.cosmetics.equipped.filter(
+    (e) => slotOf(e) !== slot,
+  );
   save.cosmetics.equipped.push(id);
 }
 

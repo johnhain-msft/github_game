@@ -37,12 +37,8 @@ import {
   INTRO,
   WORLD_CLEAR,
 } from "../game/story";
-import {
-  MOM_NOTE,
-  RECRUITER_BRIEF,
-  RECRUITER_OPEN,
-  currentQuest,
-} from "../game/quests";
+import { currentQuest, questMarkers } from "../game/quests";
+import { npcDialogue, streetNotice } from "../game/npcs";
 import {
   ALL_ENCOUNTERS,
   ALL_LEVELS,
@@ -50,7 +46,7 @@ import {
   validateContent,
   worldOf,
 } from "../game/worlds/registry";
-import { aiStatus, probeAi } from "./ai";
+import { aiStatus, watchAi } from "./ai";
 import { audio } from "./audio";
 import { Hud } from "./hud";
 import { Modals } from "./modals";
@@ -89,6 +85,9 @@ export class App {
   private run: RunStats = this.freshRun();
   private tick = 0;
   private shake = 0;
+  /** last quest banner shown — a change gets a toast + jingle so steps never go unnoticed */
+  private lastQuest: string | null | undefined;
+  private markers = new Set<number>();
   private acc = 0;
   private last = 0;
   private reducedMotion = false;
@@ -109,6 +108,10 @@ export class App {
       stage,
       () => this.openMap(),
       () => this.modals.dialogue("HOW TO PLAY", HOW_TO_PLAY),
+      () => {
+        if (!this.terminal.isOpen && !this.modals.isOpen)
+          this.modals.aiSetup(aiStatus());
+      },
     );
     this.terminal = new Terminal(stage);
     this.modals = new Modals(stage);
@@ -129,8 +132,23 @@ export class App {
     window.addEventListener("keyup", (e) => this.onKey(e, false));
     audio.init();
     audio.play("title");
-    void probeAi().then((st) => this.hud.setAi(st.live, st.model));
     this.hud.setAi(false, "");
+    // keep probing so the companion can be started (or gh logged in) mid-game
+    let aiKnown = false;
+    let aiWasLive = false;
+    watchAi((st) => {
+      this.hud.setAi(st.live, st.model);
+      this.modals.aiTick(st);
+      if (aiKnown && st.live !== aiWasLive) {
+        this.toast(
+          st.live
+            ? `⚡ Copilot link LIVE (${st.model}) — the Commons just unsealed`
+            : "Copilot link lost — the Commons mists over",
+        );
+      }
+      aiKnown = true;
+      aiWasLive = st.live;
+    });
     this.installDebugHandles();
     requestAnimationFrame((t) => {
       this.last = t;
@@ -197,7 +215,8 @@ export class App {
       const door = parsed.entities.find(
         (e) => e.spec.kind === "door" && e.spec.target === from,
       );
-      if (door) parsed.spawn = { x: door.tx * 16 + 8, y: (door.ty + 1) * 16 + 8 };
+      if (door)
+        parsed.spawn = { x: door.tx * 16 + 8, y: (door.ty + 1) * 16 + 8 };
     }
     this.sim = createSim(
       parsed,
@@ -206,8 +225,10 @@ export class App {
       {
         speedMul: hasPower(this.save, "dash") ? 1.15 : 1,
         magnet: hasPower(this.save, "magnet"),
+        takenCoins: this.save.coinsTaken[id] ?? [],
       },
     );
+    this.refreshMarkers();
     this.cam = {
       x: this.sim.player.pos.x - VIEW_W / 2,
       y: this.sim.player.pos.y - VIEW_H / 2,
@@ -221,7 +242,34 @@ export class App {
       this.save.flags[`intro_${id}`] = true;
       this.modals.dialogue(data.name, data.intro);
     }
+    // first steps onto Main Street: point straight at the tutorial NPC
+    if (
+      id === "street" &&
+      !this.save.flags.q_recruiter &&
+      !this.save.flags.hint_recruiter
+    ) {
+      this.save.flags.hint_recruiter = true;
+      this.modals.dialogue("MAIN STREET", [
+        "A bot with a clipboard waves from across the street — the RECRUITER BOT.",
+        "Follow the bouncing gold ! marker and press E to talk.",
+        "(The ⭑ banner at the top-left always names your next step.)",
+      ]);
+    }
+    // the Syndicate answers cleared districts with escalating street notices
+    if (id === "street") {
+      const notice = streetNotice(this.save);
+      if (notice) {
+        this.save.flags[notice.flag] = true;
+        this.modals.dialogue(notice.title, notice.pages);
+      }
+    }
     this.persist();
+  }
+
+  private refreshMarkers(): void {
+    this.markers = this.sim
+      ? questMarkers(this.save, this.levelId, this.sim.level.entities)
+      : new Set();
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
@@ -305,6 +353,7 @@ export class App {
             .map((id) => cosmeticById(id)?.sprite ?? "")
             .filter(Boolean),
           placedDecor: this.save.decor.placed,
+          markers: this.markers,
         },
         this.tick,
         this.reducedMotion ? 0 : this.shake,
@@ -314,7 +363,16 @@ export class App {
         this.hearts,
         `${ALL_LEVELS[this.levelId].name}`,
       );
-      this.hud.setQuest(currentQuest(this.save));
+      const quest = currentQuest(this.save);
+      this.hud.setQuest(quest);
+      if (quest !== this.lastQuest) {
+        if (quest) {
+          this.toast(`⭑ ${quest}`);
+          audio.sfx("objective");
+        }
+        this.lastQuest = quest;
+        this.refreshMarkers();
+      }
     }
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -325,6 +383,8 @@ export class App {
       case "coin":
         this.save.coins++;
         this.save.xp += 2;
+        (this.save.coinsTaken[this.levelId] ??= []).push(ev.index);
+        this.persist();
         audio.sfx("coin");
         this.float("+◉", ev.at.x, ev.at.y);
         break;
@@ -337,6 +397,15 @@ export class App {
         this.run.heartsLost++;
         this.shake = this.reducedMotion ? 0 : 5;
         audio.sfx("hurt");
+        // the first overworld hit explains itself — damage is never a mystery
+        if (!this.save.flags.hint_hurt) {
+          this.save.flags.hint_hurt = true;
+          this.toast(
+            ev.cause === "bot"
+              ? "−1 ♥ — patrol bots sting on touch. Steer around them."
+              : "−1 ♥ — spikes hurt to stand on. Walk around.",
+          );
+        }
         if (this.hearts <= 0) {
           this.toast("knocked down — back to the checkpoint, hearts refilled");
           sim.player.pos = { ...sim.checkpoint };
@@ -347,24 +416,17 @@ export class App {
         audio.sfx("sign");
         this.modals.dialogue("…", ev.text);
         break;
-      case "npc":
+      case "npc": {
         audio.sfx("sign");
-        if (ev.npc === "momnote") {
-          this.save.flags.q_note = true;
-          this.persist();
-          this.modals.dialogue("MOM'S NOTE", MOM_NOTE);
-        } else if (ev.npc === "recruiter") {
-          this.save.flags.q_recruiter = true;
-          this.persist();
-          if (!this.save.flags.q_drone)
-            this.modals.dialogue("RECRUITER BOT", RECRUITER_BRIEF);
-          else if (!Object.keys(this.save.trophies).length)
-            this.modals.dialogue("RECRUITER BOT", RECRUITER_OPEN);
-          else this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
-        } else {
-          this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
-        }
+        if (ev.npc === "momnote") this.save.flags.q_note = true;
+        if (ev.npc === "recruiter") this.save.flags.q_recruiter = true;
+        this.persist();
+        // named cast members get staged, progress-aware dialogue
+        const d = npcDialogue(ev.npc, this.save);
+        if (d) this.modals.dialogue(d.title, d.pages);
+        else this.modals.dialogue(ev.npc.toUpperCase(), ev.text);
         break;
+      }
       case "door":
         audio.sfx("door");
         this.routeDoor(ev.target, ev.locked);
@@ -399,7 +461,8 @@ export class App {
       return;
     }
     if (target === "home" || target === "street") {
-      const from = this.levelId === "home" ? "home" : ALL_LEVELS[this.levelId]?.world;
+      const from =
+        this.levelId === "home" ? "home" : ALL_LEVELS[this.levelId]?.world;
       this.enterLevel(target, target === "street" ? from : undefined);
       return;
     }
@@ -416,16 +479,15 @@ export class App {
     if (target === "commons") {
       const ai = aiStatus();
       if (!ai.live) {
-        this.modals.dialogue("🌫 THE COMMONS IS MIST-SEALED", [
-          "Drifting mist seals the gate. A brass plaque reads:",
-          '"THE COMMONS RUNS ON A LIVE COPILOT. BRING ONE."',
-          "This district talks to the REAL GitHub Copilot — so it needs your GitHub login.",
-          "To open it: quit, then launch the game with the AI companion —",
-          "    node play-ai.mjs      (or double-click 'Play with AI.command')",
-          "It uses your existing `gh auth login` session. No keys, no copy-paste.",
-          "Fair warning: conversations there spend real GitHub Copilot quota.",
-          "The other districts work fully offline. The mist is patient.",
-        ]);
+        this.modals.dialogue(
+          "🌫 THE COMMONS IS MIST-SEALED",
+          [
+            "Drifting mist seals the gate. A brass plaque reads:",
+            '"THE COMMONS RUNS ON A LIVE COPILOT. BRING ONE."',
+            "The other districts work fully offline. The mist is patient.",
+          ],
+          () => this.modals.aiSetup(aiStatus()),
+        );
         return;
       }
       if (!this.save.flags.ai_consent) {
@@ -441,7 +503,9 @@ export class App {
           () => {
             this.save.flags.ai_consent = true;
             this.persist();
-            this.modals.levelSelect(world, this.save, (lid) => this.enterLevel(lid));
+            this.modals.levelSelect(world, this.save, (lid) =>
+              this.enterLevel(lid),
+            );
           },
         );
         return;
@@ -477,7 +541,9 @@ export class App {
     if (st.def.id === "tr-drone" && !this.save.flags.q_drone) {
       this.save.flags.q_drone = true;
       this.save.coins += 10;
-      this.toast('the Recruiter wires you 10 coins — "for coffee. or courage."');
+      this.toast(
+        'the Recruiter wires you 10 coins — "for coffee. or courage."',
+      );
     }
     const before = levelForXp(this.save.xp);
     this.save.xp += st.xpEarned;

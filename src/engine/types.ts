@@ -65,7 +65,7 @@ export interface LevelData {
 
 /** Events emitted by the movement step — the UI replays these; sims assert on them. */
 export type StepEvent =
-  | { type: "coin"; at: Vec }
+  | { type: "coin"; at: Vec; index: number }
   | { type: "hurt"; at: Vec; cause: "hazard" | "bot" }
   | { type: "checkpoint"; at: Vec }
   | { type: "exit" }

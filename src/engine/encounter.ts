@@ -124,7 +124,11 @@ export function startEncounter(
 }
 
 /** apply one objective completion: damage, xp, credit, teach, world reaction */
-function completeCurrent(st: EncounterState, lines: OutLine[], events: EncEvent[]): void {
+function completeCurrent(
+  st: EncounterState,
+  lines: OutLine[],
+  events: EncEvent[],
+): void {
   const obj = currentObjective(st);
   if (!obj) return;
   st.enemyHp--;
@@ -198,11 +202,22 @@ export function encounterCommand(st: EncounterState, raw: string): EncTurn {
 
   if (!progressed && hadError) {
     st.errStreak++;
-    if (st.errStreak >= ERRORS_PER_ATTACK) {
+    if (st.errStreak < ERRORS_PER_ATTACK) {
+      // telegraph the attack rule so damage is never a mystery
+      const left = ERRORS_PER_ATTACK - st.errStreak;
+      lines.push(
+        L(
+          "sys",
+          `⚠ ${st.def.enemy.name} senses the fumble — ${left} more error${left === 1 ? "" : "s"} and it strikes (−1 ♥)`,
+        ),
+      );
+    } else {
       st.errStreak = 0;
       st.hearts--;
       events.push({ type: "enemyAttack", hearts: st.hearts });
-      lines.push(L("err", `⚡ ${st.def.enemy.name}: ${st.def.enemy.attack}`));
+      lines.push(
+        L("err", `⚡ ${st.def.enemy.name}: ${st.def.enemy.attack} (−1 ♥)`),
+      );
       if (st.hearts <= 0) {
         st.downed = true;
         events.push({ type: "down" });
@@ -212,7 +227,9 @@ export function encounterCommand(st: EncounterState, raw: string): EncTurn {
         if (o) {
           const tier = Math.min(st.hintTier, o.hints.length - 1);
           st.hintTier++;
-          lines.push(L("hint", `☆ the impact shakes something loose: ${o.hints[tier]}`));
+          lines.push(
+            L("hint", `☆ the impact shakes something loose: ${o.hints[tier]}`),
+          );
         }
       }
     }

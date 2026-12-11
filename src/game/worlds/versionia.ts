@@ -590,7 +590,8 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
           "git log --oneline shows where YOU are; git log <branch> --oneline shows any other timeline.",
           "run both: git log --oneline, then git log hotfix --oneline",
         ],
-        teach: "a revision is anything git can resolve: a commit id, or a branch name meaning its tip.",
+        teach:
+          "a revision is anything git can resolve: a commit id, or a branch name meaning its tip.",
         credit: ["git log"],
         xp: 15,
       },
@@ -603,7 +604,8 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
           "a branch name works as the revision: it means that branch's newest commit.",
           "type: git cherry-pick hotfix",
         ],
-        teach: "cherry-pick = surgical transplant. The original commit stays on its branch, untouched.",
+        teach:
+          "cherry-pick = surgical transplant. The original commit stays on its branch, untouched.",
         credit: ["git cherry-pick"],
         xp: 25,
       },
@@ -612,12 +614,16 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
         desc: "Straighten feature/ui: switch to it and rebase onto main",
         check: (v) =>
           onBranch(v, "feature/ui") &&
-          v.git.isAncestor(v.git.branches["main"], v.git.branches["feature/ui"]),
+          v.git.isAncestor(
+            v.git.branches["main"],
+            v.git.branches["feature/ui"],
+          ),
         hints: [
           "rebase replays YOUR commits on top of the target — same changes, straighter story.",
           "git switch feature/ui, then git rebase main",
         ],
-        teach: "rebased: your work now begins where main ends. Golden rule — never rebase commits others already pulled.",
+        teach:
+          "rebased: your work now begins where main ends. Golden rule — never rebase commits others already pulled.",
         credit: ["git rebase"],
         xp: 30,
       },
@@ -625,16 +631,20 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
         id: "land",
         desc: "Land it: back on main, merge feature/ui — watch it fast-forward",
         check: (v) =>
-          onBranch(v, "main") && v.git.branches["main"] === v.git.branches["feature/ui"],
-        hints: ["git switch main, then git merge feature/ui — no merge bubble this time."],
-        teach: "rebase + fast-forward merge = the linear history your teammates can actually read.",
+          onBranch(v, "main") &&
+          v.git.branches["main"] === v.git.branches["feature/ui"],
+        hints: [
+          "git switch main, then git merge feature/ui — no merge bubble this time.",
+        ],
+        teach:
+          "rebase + fast-forward merge = the linear history your teammates can actually read.",
         credit: ["git merge"],
         xp: 20,
       },
     ],
     outro: [
       "The Tangler's streamers pull taut into one clean, straight thread.",
-      "\"linear…? readable…? who ARE you people…\" — it unravels politely.",
+      '"linear…? readable…? who ARE you people…" — it unravels politely.',
     ],
     solution: [
       "git log --oneline",
@@ -644,6 +654,78 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
       "git rebase main",
       "git switch main",
       "git merge feature/ui",
+    ],
+  },
+  {
+    id: "v-vault",
+    world: "versionia",
+    enemy: ENEMIES.detachedHead,
+    intro: [
+      "An iron vault sunk into the chamber wall. Drifting before it: a head. Just a head.",
+      'THE DETACHED HEAD: "The passphrase sleeps in a timeline nobody walks. FIND it. SPEAK it. Or join me."',
+      "(optional vault — no lesson here, only treasure and applied knowledge. Hints cost your grade nothing… but where's the fun?)",
+    ],
+    setup: (v) =>
+      seed(v, [
+        "git init",
+        'echo "sealed" > vault.txt',
+        "git add .",
+        'git commit -m "the vault stands sealed"',
+        "git switch -c relic",
+        'echo "an old key" > key.txt',
+        "git add .",
+        'git commit -m "relic: the passphrase is open-sesame-1859"',
+        "git switch main",
+      ]),
+    objectives: [
+      {
+        id: "find",
+        desc: "The passphrase hides in a timeline named 'relic'. Read its history without leaving main.",
+        check: (v) => ran(v, "git log relic"),
+        hints: [
+          "a branch name works anywhere a commit id does — even in git log.",
+          "type: git log relic --oneline",
+        ],
+        teach:
+          "you read another branch's story without switching to it. Historians do this all day.",
+        credit: ["git log"],
+        xp: 15,
+      },
+      {
+        id: "speak",
+        desc: "SPEAK the passphrase: create a branch named exactly what the relic commit told you",
+        check: (v) => branchExists(v, "open-sesame-1859"),
+        hints: [
+          "the passphrase is inside the relic commit's message. Branch names are speech here.",
+          "type: git switch -c open-sesame-1859",
+        ],
+        teach:
+          "the HEAD shudders — someone finally READ the history instead of guessing.",
+        credit: ["git branch"],
+        xp: 25,
+      },
+      {
+        id: "take",
+        desc: "Take the key home: get the relic commit onto main (you learned this in the Replay Chamber)",
+        check: (v) => onBranch(v, "main") && fileExists(v, "key.txt"),
+        hints: [
+          "one commit, copied across timelines — no merge required.",
+          "git switch main, then git cherry-pick relic",
+        ],
+        teach: "cherry-pick: the vault's own trick, used against it.",
+        credit: ["git cherry-pick"],
+        xp: 30,
+      },
+    ],
+    outro: [
+      'THE DETACHED HEAD: "named… reachable… remembered…" It attaches to your branch and dissolves, at peace.',
+      "The vault door swings open. Help yourself.",
+    ],
+    solution: [
+      "git log relic --oneline",
+      "git switch -c open-sesame-1859",
+      "git switch main",
+      "git cherry-pick relic",
     ],
   },
 ];
@@ -676,7 +758,7 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       "#......*,A.......b..,,.....#....,,.....#",
       "#...,,...#.......,.........#.,,........#",
       "#,,......#...,,.......o..*,#..........,#",
-      "#........#,,..........,,...#......*,...#",
+      "#........#,,..........,,...#...b..*,...#",
       "#.....*,.#.........,,......#...,,......#",
       "#..,,....#......,....c.....#,,.........#",
       "#,.......#..,^^^^.......*,.#.........,,#",
@@ -770,10 +852,10 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       "#...,,...#......*,,#.........E,........#",
       "#,,......#...,,....#.....*,,.#........,#",
       "#........#,,.......#..,,.....#.....,,..#",
-      "#......,.#.........#,....b...#.,,......#",
+      "#......,.#.....u...#,....b...#.,,......#",
       "#..,,....A......,..#........,#.........#",
       "#,.......#..,,.b...#..o..,...#....X..,,#",
-      "#........#,........#.,,.^^^..#....,....#",
+      "#..M.....#,........#.,,.^^^..#....,....#",
       "#.....,..#........,#....^^^..#,,.......#",
       "########################################",
     ],
@@ -786,6 +868,22 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       D: { kind: "encounter", encounterId: "v-ff" },
       E: { kind: "encounter", encounterId: "v-conflict" },
       X: { kind: "exit" },
+      u: {
+        kind: "npc",
+        npc: "spelunker",
+        text: [
+          'A VERY CALM SPELUNKER: "Been down here since the Great Conflict of v0.9. The markers… you stop seeing the markers after a while."',
+          '"Tip from the deep: read the battlefield before you swing. cat the file. ALWAYS cat the file."',
+        ],
+      },
+      M: {
+        kind: "sign",
+        text: [
+          "THE LOST BRANCH MEMORIAL",
+          "for every branch deleted unmerged: gone --force, not forgotten.",
+          "(fresh flowers. someone still visits.)",
+        ],
+      },
       s: {
         kind: "sign",
         text: [
@@ -811,7 +909,7 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       "#......,..........*,,..........,,......#",
       "#.P,,.s........*,........o.*,,.........#",
       "#,..........o,...........,........o.*,,#",
-      "#.......*,,..........,,...........,....#",
+      "#.......*,,..........,,.......n...,....#",
       "#....,,...........b,..........,,.......#",
       "#.,,..........,,..........*,,c.........#",
       "#..........,,..^^^.....,,..........*,,.#",
@@ -833,6 +931,11 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       b: { kind: "bot", bot: "glitch", range: 3 },
       Z: { kind: "encounter", encounterId: "v-boss" },
       X: { kind: "exit" },
+      n: {
+        kind: "npc",
+        npc: "archivist",
+        text: ['THE ARCHIVIST: "shh. the shelves are listening."'],
+      },
       s: {
         kind: "sign",
         text: [
@@ -862,10 +965,10 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       "#...,...........#...,.....,........*...#",
       "#......,....,...R......,...............#",
       "#..,............#.........,...o....,...#",
-      "#.....o.........#....c.............,...#",
-      "#..........,....#.......,....b.........#",
-      "#...,...*.......#..,.........,.....,...#",
-      "#.......,.......#......&........X......#",
+      "#.....o....######....c.............,...#",
+      "#..........#oeoo#.......,....b.........#",
+      "#...,...*..#o.o.#..,.........,.....,...#",
+      "#.......,..##V###......&........X......#",
       "#..,........,...#....,......,....,.....#",
       "########################################",
     ],
@@ -875,7 +978,16 @@ export const VERSIONIA_LEVELS: LevelData[] = [
       c: { kind: "checkpoint" },
       b: { kind: "bot", bot: "glitch", range: 3 },
       R: { kind: "encounter", encounterId: "v-rebase" },
+      V: { kind: "encounter", encounterId: "v-vault" },
       X: { kind: "exit" },
+      e: {
+        kind: "sign",
+        text: [
+          "THE VAULT LEDGER, final entry:",
+          '"day 4,380: still sealed. the ghost outside keeps muttering about being unreachable.',
+          'we are keeping the coins. — the management"',
+        ],
+      },
       s: {
         kind: "sign",
         text: [

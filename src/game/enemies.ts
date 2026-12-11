@@ -7,7 +7,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: "drone",
     name: "TR-41N-R",
     sprite: "camby",
-    taunt: "TRAINING MODE ENGAGED. DO NOT BE ALARMED. ALARM IS SCHEDULED LATER.",
+    taunt:
+      "TRAINING MODE ENGAGED. DO NOT BE ALARMED. ALARM IS SCHEDULED LATER.",
     attack: "bonks you gently with a foam dart!",
   },
   untracked: {
@@ -35,7 +36,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     id: "timeTangler",
     name: "The Time Tangler",
     sprite: "phantom",
-    taunt: "Your history is SPAGHETTI. Merge bubbles all the way down. Unreadable. Beautiful.",
+    taunt:
+      "Your history is SPAGHETTI. Merge bubbles all the way down. Unreadable. Beautiful.",
     attack: "knots another branch into the timeline!",
   },
   historyEater: {
@@ -67,6 +69,28 @@ export const ENEMIES: Record<string, EnemyDef> = {
     taunt:
       "Reviews are friction! I merge straight to main, instantly, forever.",
     attack: "force-pushes a 40,000-line change into main!",
+  },
+  detachedHead: {
+    id: "detachedHead",
+    name: "The Detached HEAD",
+    sprite: "dhead",
+    taunt:
+      "I point at a commit no branch remembers. Like me. Find the words, or drift forever.",
+    attack: "drifts through you, cold as an unnamed commit!",
+  },
+  phantomAdmin: {
+    id: "phantomAdmin",
+    name: "The Phantom Admin",
+    sprite: "spectre",
+    taunt: "I was never added. I was never logged. I am simply… in.",
+    attack: "forges another admin badge in your name!",
+  },
+  promptSphinx: {
+    id: "promptSphinx",
+    name: "The Prompt Sphinx",
+    sprite: "sphinx",
+    taunt: "I eat 'make it better' for breakfast. Ask me something REAL.",
+    attack: "answers a question you didn't ask, at devastating length!",
   },
   vaguePrompt: {
     id: "vaguePrompt",

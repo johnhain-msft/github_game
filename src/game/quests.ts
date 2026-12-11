@@ -6,44 +6,87 @@
  */
 
 import type { SaveData } from "../engine/progress";
+import type { EntitySpec } from "../engine/types";
 
 export interface QuestStep {
   flag: string;
   banner: string;
+  /** which entity (in which level) the renderer crowns with a “!” beacon */
+  target?: { level: string; match: (spec: EntitySpec) => boolean };
 }
 
 export const PROLOGUE: QuestStep[] = [
   {
     flag: "q_note",
     banner: "read the note on your bed (WASD walks · E reads)",
+    target: {
+      level: "home",
+      match: (s) => s.kind === "npc" && s.npc === "momnote",
+    },
   },
   {
     flag: "q_mirror",
     banner: "check the wardrobe mirror (E) — first impressions matter",
+    target: { level: "home", match: (s) => s.kind === "mirror" },
   },
   {
     flag: "q_street",
     banner: "head out to Main Street — the door on the right (E)",
+    target: {
+      level: "home",
+      match: (s) => s.kind === "door" && s.target === "street",
+    },
   },
   {
     flag: "q_recruiter",
     banner: "find the Recruiter Bot on Main Street (E to talk)",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "npc" && s.npc === "recruiter",
+    },
   },
   {
     flag: "q_drone",
     banner: "training time: walk into the old drone by Roy's stand",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "encounter" && s.encounterId === "tr-drone",
+    },
   },
   {
     flag: "q_district",
     banner: "pick a district — any order. The marquees mark the doors",
+    target: {
+      level: "street",
+      match: (s) =>
+        s.kind === "door" &&
+        ["versionia", "octotower", "commons"].includes(s.target),
+    },
   },
 ];
 
+/** the first unfinished prologue step, or null once a level has been cleared */
+export function currentQuestStep(save: SaveData): QuestStep | null {
+  if (Object.keys(save.trophies).length > 0) return null; // a cleared level ends the prologue
+  return PROLOGUE.find((step) => !save.flags[step.flag]) ?? null;
+}
+
 /** current banner text, or null once the prologue is done */
 export function currentQuest(save: SaveData): string | null {
-  if (Object.keys(save.trophies).length > 0) return null; // a cleared level ends the prologue
-  for (const step of PROLOGUE) if (!save.flags[step.flag]) return step.banner;
-  return null;
+  return currentQuestStep(save)?.banner ?? null;
+}
+
+/** entity indexes in this level that deserve the quest “!” beacon right now */
+export function questMarkers(
+  save: SaveData,
+  levelId: string,
+  entities: Array<{ index: number; spec: EntitySpec }>,
+): Set<number> {
+  const out = new Set<number>();
+  const step = currentQuestStep(save);
+  if (!step?.target || step.target.level !== levelId) return out;
+  for (const e of entities) if (step.target.match(e.spec)) out.add(e.index);
+  return out;
 }
 
 export const MOM_NOTE: string[] = [

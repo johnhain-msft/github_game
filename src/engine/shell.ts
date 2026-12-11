@@ -84,6 +84,10 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
   const cmd = toks[0].toLowerCase();
   const rest = toks.slice(1);
 
+  // easter eggs: never errors (no attack fuel), always a small reward for curiosity
+  const egg = easterEgg(trimmed.toLowerCase(), cmd, rest);
+  if (egg) return egg;
+
   switch (cmd) {
     case "ls":
       return lsLines(env);
@@ -141,12 +145,91 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
     default: {
       // typos are met with a suggestion, not a punishment — the enemy never
       // profits from a misspelling (hint lines don't feed the error streak)
-      const known = ["git", "gh", "ls", "cat", "echo", "touch", "rm", "pwd", "help", "hint", "clear", "prompt", "context", "instructions"];
+      const known = [
+        "git",
+        "gh",
+        "ls",
+        "cat",
+        "echo",
+        "touch",
+        "rm",
+        "pwd",
+        "help",
+        "hint",
+        "clear",
+        "prompt",
+        "context",
+        "instructions",
+      ];
       const guess = nearest(cmd, known);
-      if (guess) return [L("hint", `'${cmd}' isn't a command — did you mean '${guess}'?`)];
+      if (guess)
+        return [
+          L("hint", `'${cmd}' isn't a command — did you mean '${guess}'?`),
+        ];
       return [err(`${cmd}: command not found — try 'help'`)];
     }
   }
+}
+
+/** hidden delights for the curious — every classic gets an answer, never an error */
+function easterEgg(
+  lower: string,
+  cmd: string,
+  rest: string[],
+): OutLine[] | null {
+  if (cmd === "vim" || cmd === "vi")
+    return [
+      L("sys", "(vim opens. somewhere, a distant scream.)"),
+      L(
+        "sys",
+        "(just kidding — no vim in here. for the record, :q! was the way out. it always was.)",
+      ),
+    ];
+  if (cmd === "emacs")
+    return [
+      L(
+        "sys",
+        "(emacs begins loading… still loading… your enemies grow old and wise. try a smaller editor.)",
+      ),
+    ];
+  if (cmd === "nano")
+    return [
+      L("sys", "(nano: humble. dependable. always there for you. respect.)"),
+    ];
+  if (cmd === "sl")
+    return [
+      out("      ====        ________"),
+      out("  _D _|  |_______/        \\__I_I_____=="),
+      out("   |(_)---  |   H\\________/ |   |   =|___ ___|"),
+      L("sys", "(you meant 'ls'. the tiny train forgives you.)"),
+    ];
+  if (cmd === "sudo") {
+    if (rest.join(" ").toLowerCase().includes("make me a sandwich"))
+      return [out("okay.")];
+    return [
+      L("sys", "sudo: you have no power here. judgment, not privileges."),
+    ];
+  }
+  if (cmd === "xyzzy")
+    return [
+      L(
+        "sys",
+        "(nothing happens. somewhere, a cave adventurer nods in respect.)",
+      ),
+    ];
+  if (lower.startsWith("git blame"))
+    return [
+      out('9e4f1a2 (you, 3 weeks ago)  "TODO: temporary fix, do not ship"'),
+      L(
+        "sim",
+        "(sim) git blame shows who last touched each line. it is always you. that is the lesson.",
+      ),
+    ];
+  if (lower === "gh octocat")
+    return [
+      L("sys", "(the Octocat appears, winks eight times, and vanishes.)"),
+    ];
+  return null;
 }
 
 export function stripQuotes(s: string): string {

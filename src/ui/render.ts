@@ -53,6 +53,17 @@ export function updateCamera(cam: Camera, sim: Sim): void {
     cam.y = (sim.level.height * TILE - VIEW_H) / 2;
 }
 
+/** named cast members get their own faces; everyone else gets the generic npc */
+const NPC_SPRITES: Record<string, string> = {
+  mona: "npcmona",
+  dex: "npcdex",
+  roy: "npcroy",
+  momnote: "notespr",
+  archivist: "npcghost",
+  pip: "npcpip",
+  gardener: "npcgard",
+};
+
 function spriteForEntity(
   kind: string,
   spec: { [k: string]: unknown },
@@ -69,7 +80,7 @@ function spriteForEntity(
     case "sign":
       return "sign";
     case "npc":
-      return "npc";
+      return NPC_SPRITES[(spec as { npc?: string }).npc ?? ""] ?? "npc";
     case "shop":
       return "stand";
     case "mirror":
@@ -81,11 +92,28 @@ function spriteForEntity(
   }
 }
 
+/** grounding shadow — the single cheapest trick for making sprites feel alive */
+function shadow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+): void {
+  ctx.globalAlpha = 0.3;
+  ctx.fillStyle = "#01040a";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, w, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
 export interface SceneExtras {
   avatar: Avatar & { style?: number };
   equippedSprites: string[];
   /** placed decor ids — rendered only in the home level */
   placedDecor: string[];
+  /** entity indexes crowned with the quest “!” beacon (prologue guidance) */
+  markers?: Set<number>;
 }
 
 export function drawScene(
@@ -129,12 +157,33 @@ export function drawScene(
         ctx.fillRect(x + 6, y + 6, 2, 2);
       }
       if (k === "wall") ctx.drawImage(renderSprite("brick"), x, y);
-      else if (k === "window") ctx.drawImage(renderSprite("windowwall"), x, y);
-      else if (k === "crate") ctx.drawImage(renderSprite("crate"), x, y);
+      else if (k === "window") {
+        ctx.drawImage(renderSprite("windowwall"), x, y);
+        // some windows are lit from inside, breathing slowly — people live here
+        if ((tx * 31 + ty * 17) % 5 < 2) {
+          ctx.fillStyle = `rgba(227, 179, 65, ${0.1 + 0.06 * Math.sin(tick / 40 + tx * 2.3)})`;
+          ctx.fillRect(x + 4, y + 5, 8, 7);
+        }
+      } else if (k === "crate") ctx.drawImage(renderSprite("crate"), x, y);
       else if (k === "desk") ctx.drawImage(renderSprite("deskt"), x, y);
       else if (k === "plant") ctx.drawImage(renderSprite("plantbig"), x, y);
-      else if (k === "lamp") ctx.drawImage(renderSprite("lamppost"), x, y);
-      else if (k === "hazard") ctx.drawImage(renderSprite("spike"), x, y);
+      else if (k === "lamp") {
+        // flickering halo under every streetlamp
+        const flick = 0.16 + 0.07 * Math.sin(tick / 9 + tx * 3.1);
+        const grad = ctx.createRadialGradient(
+          x + 8,
+          y + 5,
+          2,
+          x + 8,
+          y + 5,
+          15,
+        );
+        grad.addColorStop(0, `rgba(227, 179, 65, ${flick})`);
+        grad.addColorStop(1, "rgba(227, 179, 65, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(x - 8, y - 10, 32, 28);
+        ctx.drawImage(renderSprite("lamppost"), x, y);
+      } else if (k === "hazard") ctx.drawImage(renderSprite("spike"), x, y);
       else if (k === "floor2") {
         ctx.fillStyle = theme.accent;
         ctx.fillRect(x + 3, y + 10, 2, 2);
@@ -174,6 +223,7 @@ export function drawScene(
       if (sim.cleared.has(e.index)) continue;
       const enc = ALL_ENCOUNTERS[e.spec.encounterId];
       const bob = Math.sin(tick / 12 + e.index) * 2;
+      shadow(ctx, x + 8, y + 16, 6 + Math.sin(tick / 12 + e.index));
       ctx.drawImage(renderSprite(enc?.enemy.sprite ?? "ghost"), x, y + bob);
       ctx.globalAlpha = 0.25 + 0.15 * Math.sin(tick / 8);
       ctx.fillStyle = "#f85149";
@@ -183,22 +233,39 @@ export function drawScene(
     }
     const s = spriteForEntity(e.spec.kind, e.spec);
     if (!s) continue;
-    const bob =
-      e.spec.kind === "coin" ? Math.sin(tick / 10 + e.index) * 1.5 : 0;
-    ctx.drawImage(renderSprite(s), x, y + bob);
+    if (e.spec.kind === "coin") {
+      // spin: width squashes through a full turn, shadow breathes with it
+      const ph = Math.abs(Math.sin(tick / 14 + e.index * 0.9));
+      const w = Math.max(4, Math.round(16 * (0.3 + 0.7 * ph)));
+      const bob = Math.sin(tick / 10 + e.index) * 1.5;
+      shadow(ctx, x + 8, y + 14, 2 + 2 * ph);
+      ctx.drawImage(renderSprite(s), x + (16 - w) / 2, y + bob, w, 16);
+      continue;
+    }
+    if (e.spec.kind === "npc" && s !== "notespr") {
+      // idle sway, offset per person so the street never moves in lockstep
+      const bob = Math.round(Math.sin(tick / 16 + e.index * 1.3));
+      shadow(ctx, x + 8, y + 15, 5);
+      ctx.drawImage(renderSprite(s), x, y + bob);
+      continue;
+    }
+    ctx.drawImage(renderSprite(s), x, y);
   }
 
   // ambient drift — mist, ash, neon flecks, depending on the district
   ctx.globalAlpha = 0.35;
   ctx.fillStyle = theme.accent;
   for (let i = 0; i < 26; i++) {
-    const seedX = ((i * 7919 + 13) % (lvl.width * TILE));
-    const seedY = ((i * 104729 + 7) % (lvl.height * TILE));
+    const seedX = (i * 7919 + 13) % (lvl.width * TILE);
+    const seedY = (i * 104729 + 7) % (lvl.height * TILE);
     const px = (seedX + tick * (0.1 + (i % 3) * 0.08)) % (lvl.width * TILE);
-    const py = (seedY + Math.sin((tick + i * 37) / 90) * 6 + lvl.height * TILE) % (lvl.height * TILE);
+    const py =
+      (seedY + Math.sin((tick + i * 37) / 90) * 6 + lvl.height * TILE) %
+      (lvl.height * TILE);
     const sx = px - cx;
     const sy = py - cy;
-    if (sx >= 0 && sx < VIEW_W && sy >= 0 && sy < VIEW_H) ctx.fillRect(Math.round(sx), Math.round(sy), 1, 1);
+    if (sx >= 0 && sx < VIEW_W && sy >= 0 && sy < VIEW_H)
+      ctx.fillRect(Math.round(sx), Math.round(sy), 1, 1);
   }
   ctx.globalAlpha = 1;
 
@@ -223,11 +290,37 @@ export function drawScene(
     ctx.globalAlpha = 1;
   }
 
-  // bots
-  for (const b of sim.bots) {
+  // quest beacons: a bouncing golden “!” over the current objective's entity,
+  // drawn above marquees so “where do I go?” always has a visible answer
+  if (extras.markers?.size) {
+    ctx.font = "bold 9px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    for (const e of lvl.entities) {
+      if (!extras.markers.has(e.index)) continue;
+      if (sim.used.has(e.index) || sim.cleared.has(e.index)) continue;
+      const x = e.tx * TILE + TILE / 2 - cx;
+      const y = e.ty * TILE - cy;
+      if (x < -TILE || x > VIEW_W + TILE || y < -TILE || y > VIEW_H + TILE)
+        continue;
+      const hop = e.spec.kind === "door" && e.spec.label ? 16 : 4;
+      const bob = Math.round(Math.sin(tick / 9) * 2);
+      ctx.fillStyle = "#0d1117";
+      ctx.fillRect(x - 4, y - hop - 12 + bob, 9, 11);
+      ctx.strokeStyle = "#e3b341";
+      ctx.strokeRect(x - 3.5, y - hop - 11.5 + bob, 8, 10);
+      ctx.fillStyle = "#e3b341";
+      ctx.fillText("!", x + 0.5, y - hop - 4 + bob);
+    }
+  }
+
+  // bots: a little skitter-hop as they patrol, grounded by a shadow
+  for (let i = 0; i < sim.bots.length; i++) {
+    const b = sim.bots[i];
     if (!b.alive) continue;
     const x = Math.round(b.pos.x - 8 - cx);
-    const y = Math.round(b.pos.y - 8 - cy);
+    const hop = (Math.floor(tick / 7) + i) % 2;
+    const y = Math.round(b.pos.y - 8 - cy) - hop;
+    shadow(ctx, x + 8, Math.round(b.pos.y - cy) + 7, 5 - hop);
     if (b.dir.x < 0) {
       ctx.save();
       ctx.translate(x + 16, y);
@@ -237,16 +330,45 @@ export function drawScene(
     } else ctx.drawImage(renderSprite(b.bot), x, y);
   }
 
-  // the Dev (blink during i-frames; bob while walking)
+  // the Dev (blink during i-frames). Walking: torso bob + alternating 1px leg
+  // lifts — an actual step cycle. Idle: a slow breath (head settles 1px).
   const p = sim.player;
   if (p.iframes === 0 || Math.floor(tick / 4) % 2 === 0) {
     const img = renderDev(p.facing, extras.avatar, extras.equippedSprites);
-    const bob = p.moving ? Math.round(Math.sin(p.walk * 2.2)) : 0;
-    ctx.drawImage(
-      img,
-      Math.round(p.pos.x - 8 - cx),
-      Math.round(p.pos.y - 11 - cy + bob),
-    );
+    const px = Math.round(p.pos.x - 8 - cx);
+    const py = Math.round(p.pos.y - 11 - cy);
+    shadow(ctx, px + 8, py + 16, p.moving ? 5.5 : 5);
+    if (p.moving) {
+      const bob = Math.round(Math.sin(p.walk * 2.2));
+      const phase = Math.floor(p.walk * 2) % 2;
+      ctx.drawImage(img, 0, 0, 16, 11, px, py + bob, 16, 11);
+      ctx.drawImage(
+        img,
+        0,
+        11,
+        8,
+        5,
+        px,
+        py + 11 + bob - (phase ? 1 : 0),
+        8,
+        5,
+      );
+      ctx.drawImage(
+        img,
+        8,
+        11,
+        8,
+        5,
+        px + 8,
+        py + 11 + bob - (phase ? 0 : 1),
+        8,
+        5,
+      );
+    } else {
+      const breath = Math.sin(tick / 36) > 0.6 ? 1 : 0;
+      ctx.drawImage(img, 0, 0, 16, 8, px, py + breath, 16, 8);
+      ctx.drawImage(img, 0, 8, 16, 8, px, py + 8, 16, 8);
+    }
   }
 
   ctx.restore();

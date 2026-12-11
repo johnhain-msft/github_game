@@ -57,6 +57,12 @@ function parse(notes: string): { events: NoteEvent[]; length: number } {
   return { events, length: t };
 }
 
+/**
+ * LICENSING RULE: every track below is an ORIGINAL composition written for
+ * this game, directly in the note-DSL. Never transcribe or approximate an
+ * existing tune — "sounds close" is enough to infringe. If a melody starts
+ * reminding you of something you know, rewrite it until it doesn't.
+ */
 const SONGS: Record<string, SongDef> = {
   title: {
     bpm: 92,
@@ -110,19 +116,24 @@ const SONGS: Record<string, SongDef> = {
         wave: "square",
         gain: 0.05,
         notes:
-          "E4:0.5 E4:0.5 -:0.5 E4:0.5 -:0.5 C4:0.5 E4:1 G4:1 -:1 G3:1 -:1 C4:1 G3:1 E3:1 A3:1 B3:1 A#3:0.5 A3:1.5",
+          "A4:0.75 C5:0.25 E5:1 D5:0.5 C5:0.5 A4:1 G4:0.5 A4:0.5 C5:1 A4:1.5 -:0.5 " +
+          "G4:0.75 B4:0.25 D5:1 E5:0.5 D5:0.5 B4:1 C5:0.5 B4:0.5 G4:1 A4:1.5 -:0.5",
       },
       {
         wave: "triangle",
         gain: 0.09,
         notes:
-          "C2:1 G2:1 C3:1 G2:1 F2:1 C3:1 F3:1 C3:1 G2:1 D3:1 G3:1 D3:1 C3:2 G2:2",
+          "A2:1.5 E2:0.5 A2:1 E2:1 F2:1.5 C2:0.5 F2:1 C2:1 " +
+          "G2:1.5 D2:0.5 G2:1 D2:1 A2:1.5 E2:0.5 A2:1 E3:1",
       },
       {
         wave: "noise",
         gain: 0.02,
         notes:
-          "x:0.5 -:0.5 x:0.5 -:0.5 x:0.5 -:0.5 x:0.25 x:0.25 x:0.5 -:0.5 x:0.5 -:0.5 x:0.5 -:0.5 x:0.5 x:0.5 x:0.5",
+          "x:0.5 -:0.5 x:0.5 x:0.25 x:0.25 -:0.5 x:0.5 -:0.5 x:0.5 " +
+          "x:0.5 -:0.5 x:0.5 x:0.25 x:0.25 -:0.5 x:0.5 -:0.5 x:0.5 " +
+          "x:0.5 -:0.5 x:0.5 x:0.25 x:0.25 -:0.5 x:0.5 -:0.5 x:0.5 " +
+          "x:0.5 -:0.5 x:0.5 x:0.25 x:0.25 -:0.5 x:0.25 x:0.25 x:0.25 x:0.25 x:0.5",
       },
     ],
   },

@@ -209,13 +209,24 @@ describe("forgiveness layer", () => {
     cv.setRubric({
       need: 3,
       items: [
-        { key: "a goal verb", any: ["refactor", "restructure", "clean"], why: "" },
+        {
+          key: "a goal verb",
+          any: ["refactor", "restructure", "clean"],
+          why: "",
+        },
         { key: "the stack", any: ["typescript", "ts"], why: "" },
-        { key: "a constraint", any: ["without breaking", "don't break", "preserve"], why: "" },
+        {
+          key: "a constraint",
+          any: ["without breaking", "don't break", "preserve"],
+          why: "",
+        },
       ],
     });
     // synonym + typo ("TypeScritp") + casual constraint phrasing
-    runShell(env, 'prompt "restructure login.ts, its TypeScritp, dont break anything"');
+    runShell(
+      env,
+      'prompt "restructure login.ts, its TypeScritp, dont break anything"',
+    );
     expect(cv.lastScore).toBeGreaterThanOrEqual(2); // typo caught by fuzzy, phrasing by synonyms
     runShell(env, 'prompt "please clean up this ts file but preserve the API"');
     expect(cv.promptPassed).toBe(true);
@@ -226,9 +237,44 @@ describe("forgiveness layer", () => {
     const env = createEnv();
     env.hub = hub;
     runShell(env, "gh repo create demo --private");
-    const r = runShell(env, "gh collab add mona --permission write --repo demo");
+    const r = runShell(
+      env,
+      "gh collab add mona --permission write --repo demo",
+    );
     expect(hasErr(r)).toBe(false);
     expect(hub.repos["demo"].collaborators["mona"]).toBe("write");
+  });
+
+  it("damage is telegraphed: errors warn first, the 3rd error strikes for −1 ♥", async () => {
+    const { startEncounter, encounterCommand } =
+      await import("../src/engine/encounter");
+    const st = startEncounter(ALL_ENCOUNTERS["tr-drone"], 3);
+    const t1 = encounterCommand(st, "frobnicate --now");
+    expect(text(t1.lines)).toContain("and it strikes");
+    const t2 = encounterCommand(st, "frobnicate --now");
+    expect(text(t2.lines)).toContain("1 more error");
+    const t3 = encounterCommand(st, "frobnicate --now");
+    expect(t3.events.some((e) => e.type === "enemyAttack")).toBe(true);
+    expect(text(t3.lines)).toContain("−1 ♥");
+    expect(st.hearts).toBe(2);
+  });
+
+  it("easter eggs answer the classics without ever erring (no attack fuel)", () => {
+    const env = createEnv();
+    env.git = new GitVM();
+    const vim = runShell(env, "vim");
+    expect(hasErr(vim)).toBe(false);
+    expect(text(vim)).toContain(":q!");
+    const sandwich = runShell(env, "sudo make me a sandwich");
+    expect(hasErr(sandwich)).toBe(false);
+    expect(text(sandwich)).toBe("okay.");
+    const blame = runShell(env, "git blame app.ts");
+    expect(hasErr(blame)).toBe(false);
+    expect(text(blame)).toContain("it is always you");
+    expect(hasErr(runShell(env, "sl"))).toBe(false);
+    expect(hasErr(runShell(env, "xyzzy"))).toBe(false);
+    // and genuinely unknown commands still err (the forgiveness layer is unchanged)
+    expect(hasErr(runShell(env, "frobnicate"))).toBe(true);
   });
 
   it("the training drone is a solvable story encounter", () => {
@@ -256,7 +302,8 @@ describe("live-AI grading plumbing", () => {
   });
 
   it("externalComplete advances, damages, credits, and can win the fight", async () => {
-    const { startEncounter, externalComplete } = await import("../src/engine/encounter");
+    const { startEncounter, externalComplete } =
+      await import("../src/engine/encounter");
     const { ALL_ENCOUNTERS } = await import("../src/game/worlds/registry");
     const st = startEncounter(ALL_ENCOUNTERS["c-meet"], 3);
     expect(st.enemyHp).toBe(2);

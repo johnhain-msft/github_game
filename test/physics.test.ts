@@ -139,6 +139,21 @@ describe("top-down movement", () => {
     expect(evs.some((e) => e.type === "exit")).toBe(true);
   });
 
+  it("coins never respawn: the event names the entity, takenCoins seeds the next visit", () => {
+    const data = lvl(["#######", "#P.o..#", "#######"], {
+      o: { kind: "coin" },
+    });
+    const first = createSim(parseLevel(data));
+    const evs = runSteps(first, 300, { right: true });
+    const coin = evs.find((e) => e.type === "coin");
+    expect(coin).toBeDefined();
+    const idx = (coin as { index: number }).index;
+    // next visit is seeded with the save's taken list — the coin is simply gone
+    const again = createSim(parseLevel(data), [], 7, { takenCoins: [idx] });
+    const evs2 = runSteps(again, 300, { right: true });
+    expect(evs2.some((e) => e.type === "coin")).toBe(false);
+  });
+
   it("mirror, shelf, and shop entities emit their events", () => {
     const data = lvl(["#########", "#P.M.t.m#", "#########"], {
       M: { kind: "mirror" },

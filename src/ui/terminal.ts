@@ -5,6 +5,7 @@
  */
 
 import {
+  ERRORS_PER_ATTACK,
   currentObjective,
   encounterCommand,
   retryEncounter,
@@ -15,7 +16,14 @@ import {
 import type { OutLine } from "../engine/shell";
 import { externalComplete } from "../engine/encounter";
 import { agentsUnlocked, hasPower, type SaveData } from "../engine/progress";
-import { aiChat, aiStatus, buildSystem, goalFor, parseGrade, type ChatMsg } from "./ai";
+import {
+  aiChat,
+  aiStatus,
+  buildSystem,
+  goalFor,
+  parseGrade,
+  type ChatMsg,
+} from "./ai";
 import { worldOf } from "../game/worlds/registry";
 import { audio } from "./audio";
 import { renderSprite } from "./sprites";
@@ -33,6 +41,7 @@ export class Terminal {
   private checkEl!: HTMLElement;
   private hpEl!: HTMLElement;
   private heartsEl!: HTMLElement;
+  private threatEl!: HTMLElement;
   private skillsEl!: HTMLElement;
   private st: EncounterState | null = null;
   private save: SaveData | null = null;
@@ -42,6 +51,8 @@ export class Terminal {
   private aiMode = false;
   private aiBusy = false;
   private convo: ChatMsg[] = [];
+  /** objective ids already given their first-time ✎ walkthrough this bout */
+  private guidedIds = new Set<string>();
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement("div");
@@ -73,6 +84,7 @@ export class Terminal {
     this.aiMode = def.world === "commons" && aiStatus().live;
     this.aiBusy = false;
     this.convo = [];
+    this.guidedIds.clear();
     this.build();
     this.root.classList.remove("hidden");
     audio.play("tense");
@@ -84,8 +96,14 @@ export class Terminal {
       });
     this.print({
       kind: "sys",
-      text: "— objectives appear above. type commands. 'hint' is free. ESC retreats. —",
+      text: `— clear the objective (gold banner) to strike back. every ${ERRORS_PER_ATTACK} failed commands, IT strikes: −1 ♥. 'hint' is free. ESC retreats. —`,
     });
+    const fresh = this.newSkillsIn(def);
+    if (fresh.length)
+      this.print({
+        kind: "hint",
+        text: `✎ new to you: ${fresh.join(", ")} — first-timers get the walkthrough, free. watch for ✎.`,
+      });
     // hired agents make their opening moves
     if (agentsUnlocked(save) && save.agentHires.length) {
       for (const name of save.agentHires) {
@@ -97,11 +115,43 @@ export class Terminal {
       }
     }
     this.refresh();
+    this.guideCurrent();
     this.inputEl.focus();
   }
 
   close(): void {
     this.root.classList.add("hidden");
+  }
+
+  /** commands this encounter teaches that the player has never been credited for */
+  private newSkillsIn(def: EncounterDef): string[] {
+    const seen = new Set<string>();
+    for (const o of def.objectives)
+      for (const c of o.credit ?? [])
+        if ((this.save!.mastery[c] ?? 0) === 0) seen.add(c);
+    return [...seen];
+  }
+
+  /**
+   * First-time onboarding: when the CURRENT objective expects a command the
+   * player has never used, open the manual for them — print the explicit
+   * last-tier hint, free. Mastered skills get no hand-holding; the objective
+   * text alone carries the expectation. (That's the difficulty curve.)
+   */
+  private guideCurrent(): void {
+    const st = this.st;
+    if (!st || st.done || st.downed) return;
+    const obj = currentObjective(st);
+    if (!obj || this.guidedIds.has(obj.id)) return;
+    const freshHere = (obj.credit ?? []).filter(
+      (c) => (this.save!.mastery[c] ?? 0) === 0,
+    );
+    if (!freshHere.length) return;
+    this.guidedIds.add(obj.id);
+    this.print({
+      kind: "hint",
+      text: `✎ NEW SKILL (${freshHere.join(" + ")}) — ${obj.hints[obj.hints.length - 1]}`,
+    });
   }
 
   private build(): void {
@@ -117,7 +167,10 @@ export class Terminal {
             <div class="term-hp"></div>
             <div class="term-taunt">${st.def.enemy.taunt}</div>
           </div>
-          <div class="term-hearts"></div>
+          <div class="term-you">
+            <div class="term-hearts" title="your hearts"></div>
+            <div class="term-threat" title="every ${ERRORS_PER_ATTACK}rd failed command, the enemy strikes (−1 ♥)"></div>
+          </div>
           <button class="term-retreat" title="retreat (ESC) — the gate stays, you keep your XP">RETREAT ⟵</button>
         </div>
         <div class="term-objective"></div>
@@ -142,6 +195,7 @@ export class Terminal {
     this.checkEl = this.root.querySelector(".term-check")!;
     this.hpEl = this.root.querySelector(".term-hp")!;
     this.heartsEl = this.root.querySelector(".term-hearts")!;
+    this.threatEl = this.root.querySelector(".term-threat")!;
     this.skillsEl = this.root.querySelector(".term-skills")!;
     this.inputEl = this.root.querySelector(".term-input")!;
     this.inputEl.addEventListener("keydown", (e) => {
@@ -160,7 +214,9 @@ export class Terminal {
       this.exec("hint");
       this.inputEl.focus();
     });
-    this.root.querySelector(".term-retreat")!.addEventListener("click", () => this.flee());
+    this.root
+      .querySelector(".term-retreat")!
+      .addEventListener("click", () => this.flee());
     const gui = this.root.querySelector(".term-gui");
     if (gui && world) {
       for (const [label, cmd] of world.guiButtons) {
@@ -226,8 +282,30 @@ export class Terminal {
   }
 
   private static COMMAND_WORDS = new Set([
-    "git", "gh", "ls", "cat", "echo", "touch", "rm", "pwd", "help", "hint",
-    "clear", "context", "instructions", "/tests", "/explain", "/fix",
+    "git",
+    "gh",
+    "ls",
+    "cat",
+    "echo",
+    "touch",
+    "rm",
+    "pwd",
+    "help",
+    "hint",
+    "clear",
+    "context",
+    "instructions",
+    "/tests",
+    "/explain",
+    // easter eggs still fire in live-AI mode
+    "vim",
+    "vi",
+    "emacs",
+    "nano",
+    "sl",
+    "sudo",
+    "xyzzy",
+    "/fix",
   ]);
 
   private isFreeText(raw: string): boolean {
@@ -245,7 +323,12 @@ export class Terminal {
       return;
     }
     if (this.aiMode && raw.trim() !== "" && this.isFreeText(raw) && !via) {
-      void this.aiTurn(raw.trim().replace(/^prompt\s+/i, "").replace(/^"(.*)"$/s, "$1"));
+      void this.aiTurn(
+        raw
+          .trim()
+          .replace(/^prompt\s+/i, "")
+          .replace(/^"(.*)"$/s, "$1"),
+      );
       return;
     }
     if (via) this.print({ kind: "sim", text: `[${via}] $ ${raw}` });
@@ -273,9 +356,13 @@ export class Terminal {
 
     const { lines, events } = encounterCommand(st, raw);
     let won = false;
+    let advanced = false;
     for (const l of lines) this.print(l);
     for (const ev of events) {
-      if (ev.type === "objectiveDone") audio.sfx("objective");
+      if (ev.type === "objectiveDone") {
+        audio.sfx("objective");
+        advanced = true;
+      }
       if (ev.type === "damage") this.pulse();
       if (ev.type === "enemyAttack") {
         this.totalHeartsLost++;
@@ -288,6 +375,7 @@ export class Terminal {
     }
     if (lines.some((l) => l.kind === "err")) audio.sfx("error");
     this.refresh();
+    if (advanced) this.guideCurrent();
     if (won) this.win();
   }
 
@@ -306,14 +394,21 @@ export class Terminal {
     this.outEl.scrollTop = this.outEl.scrollHeight;
     try {
       const obj = currentObjective(st);
-      const system = buildSystem(goalFor(obj?.desc ?? "", obj?.ai?.goal), st.def.enemy.name);
+      const system = buildSystem(
+        goalFor(obj?.desc ?? "", obj?.ai?.goal),
+        st.def.enemy.name,
+      );
       this.convo.push({ role: "user", content: text });
-      const res = await aiChat([{ role: "system", content: system }, ...this.convo.slice(-10)]);
+      const res = await aiChat([
+        { role: "system", content: system },
+        ...this.convo.slice(-10),
+      ]);
       const graded = parseGrade(res.content);
       thinking.remove();
       for (const line of graded.text.split("\n"))
         if (line.trim()) this.print({ kind: "sim", text: `COPILOT ▸ ${line}` });
-      if (res.tokens) this.print({ kind: "sys", text: `  (≈${res.tokens} Copilot tokens)` });
+      if (res.tokens)
+        this.print({ kind: "sys", text: `  (≈${res.tokens} Copilot tokens)` });
       this.convo.push({ role: "assistant", content: graded.text });
       st.transcript.push(`copilot> ${graded.text.slice(0, 200)}`);
       if (graded.grade === "pass" && obj?.ai) {
@@ -327,6 +422,7 @@ export class Terminal {
           if (ev.type === "win") won = true;
         }
         this.refresh();
+        this.guideCurrent();
         if (won) this.win();
       } else if (graded.grade === "retry" && graded.nudge) {
         this.print({ kind: "hint", text: `☆ ${graded.nudge}` });
@@ -359,6 +455,10 @@ export class Terminal {
       "▰".repeat(Math.max(0, st.enemyHp)) + "▱".repeat(st.maxHp - st.enemyHp);
     this.heartsEl.textContent =
       "♥".repeat(Math.max(0, st.hearts)) + "♡".repeat(st.maxHearts - st.hearts);
+    this.threatEl.textContent =
+      st.errStreak > 0
+        ? `enemy winding up ${"⚡".repeat(st.errStreak)}${"·".repeat(ERRORS_PER_ATTACK - st.errStreak)}`
+        : "";
     const obj = currentObjective(st);
     this.objEl.textContent = obj
       ? `OBJECTIVE ${st.current + 1}/${st.maxHp}: ${obj.desc}`
@@ -371,7 +471,10 @@ export class Terminal {
       this.checkEl.textContent =
         "your prompt needs: " +
         rubric.items
-          .map((i) => `${st.vms.copilot.lastHits.includes(i.key) ? "✓" : "○"} ${i.key}`)
+          .map(
+            (i) =>
+              `${st.vms.copilot.lastHits.includes(i.key) ? "✓" : "○"} ${i.key}`,
+          )
           .join("   ");
     }
   }
@@ -417,10 +520,12 @@ export class Terminal {
       const heartsLostSoFar = this.totalHeartsLost;
       this.st = retryEncounter(st);
       this.totalHeartsLost = heartsLostSoFar;
+      this.guidedIds.clear();
       this.build();
       for (const line of this.st.def.intro)
         this.print({ kind: "sys", text: line });
       this.refresh();
+      this.guideCurrent();
       this.inputEl.focus();
     });
     btn.focus();

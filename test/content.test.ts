@@ -74,19 +74,28 @@ describe("every district level is walkable to its exit in the real sim", () => {
       expect(exit, `${level.id} has no exit`).toBeDefined();
       const sim = createSim(parsed, [], 1234);
       const fought: string[] = [];
+      // visit every gate first (optional side-vaults included — they must be
+      // reachable and beatable in the real sim), then head for the stairs
+      const gates = parsed.entities.filter((e) => e.spec.kind === "encounter");
+      const targets = [...gates, exit];
+      let ti = 0;
       let guard = 0;
-      while (!sim.exited && guard++ < 40) {
+      while (!sim.exited && guard++ < 80) {
+        // skip targets already handled (gates fought while passing by)
+        while (ti < targets.length - 1 && sim.cleared.has(targets[ti].index))
+          ti++;
+        const goal = targets[ti];
         // plan with gates OPEN (we will fight whatever we bump)
         const path = bfsPath(
           parsed,
           sim.player.pos,
-          (tx, ty) => tx === exit.tx && ty === exit.ty,
+          (tx, ty) => tx === goal.tx && ty === goal.ty,
           true,
           sim.cleared,
         );
         expect(
           path,
-          `${level.id}: no path toward exit from ${sim.player.pos.x},${sim.player.pos.y}`,
+          `${level.id}: no path toward ${goal.spec.kind} from ${sim.player.pos.x},${sim.player.pos.y}`,
         ).not.toBeNull();
         // walk the path tile by tile
         let deviated = false;

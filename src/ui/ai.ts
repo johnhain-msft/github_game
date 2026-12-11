@@ -1,12 +1,18 @@
 /**
- * Live-Copilot client. When the game is served by play-ai.mjs, /ai/health
- * answers and the Commons becomes a real conversation with the GitHub Copilot
- * API through the player's own gh login. Pure helpers (grading parse, system
- * prompt) are exported for headless tests.
+ * Live-Copilot client. The companion server (play-ai.mjs) answers /ai/health;
+ * the Commons then becomes a real conversation with the GitHub Copilot API
+ * through the player's own gh login. The game probes continuously, so the
+ * companion can be started mid-session — no relaunch — and it probes both
+ * same-origin (game served by the companion) and localhost:8731 (game served
+ * statically: vite dev, file://, anything). Pure helpers are exported for
+ * headless tests.
  */
 
 export interface AiStatus {
+  /** companion answered AND a GitHub token is present — the Commons is open */
   live: boolean;
+  /** companion is answering at all (it may still be waiting on `gh auth login`) */
+  found: boolean;
   model: string;
 }
 
@@ -15,31 +21,129 @@ export interface ChatMsg {
   content: string;
 }
 
-let status: AiStatus = { live: false, model: "" };
+const COMPANION = "http://localhost:8731";
+const OFFLINE_POLL_MS = 4000;
+const LIVE_POLL_MS = 30000;
+
+let status: AiStatus = { live: false, found: false, model: "" };
+let base = ""; // "" = same origin; else the companion URL that answered
 
 export function aiStatus(): AiStatus {
   return status;
 }
 
-/** same-origin probe — only the companion server answers this */
+/**
+ * Base URLs to probe, in order: an explicit ?ai=<port> override, the page's
+ * own origin, then the companion's default port (skipped when it IS the
+ * page's origin). Pure — exported for tests.
+ */
+export function aiCandidates(search: string, origin: string): string[] {
+  const out: string[] = [];
+  const port = new URLSearchParams(search).get("ai");
+  if (port && /^\d+$/.test(port)) out.push(`http://localhost:${port}`);
+  out.push("");
+  if (origin !== COMPANION) out.push(COMPANION);
+  return [...new Set(out)];
+}
+
+/** probe candidates until one answers like the companion (`{ok: boolean}`) */
 export async function probeAi(): Promise<AiStatus> {
   if (typeof window === "undefined") return status;
-  try {
-    const res = await fetch("/ai/health", {
-      signal: AbortSignal.timeout(2500),
-    });
-    const json = (await res.json()) as { ok?: boolean; model?: string };
-    status = { live: !!json.ok, model: json.model ?? "" };
-  } catch {
-    status = { live: false, model: "" };
+  const loc = window.location;
+  for (const b of aiCandidates(loc?.search ?? "", loc?.origin ?? "")) {
+    try {
+      const res = await fetch(`${b}/ai/health`, {
+        signal: AbortSignal.timeout(2500),
+      });
+      const json = (await res.json()) as { ok?: unknown; model?: string };
+      if (typeof json.ok !== "boolean") continue; // a static server, not the companion
+      base = b;
+      status = { live: json.ok, found: true, model: json.model ?? "" };
+      return status;
+    } catch {
+      // not listening here — try the next candidate
+    }
   }
+  status = { live: false, found: false, model: "" };
   return status;
+}
+
+/**
+ * Keep probing forever: every few seconds while offline (so starting the
+ * companion mid-game lights the link up), lazily once live (to notice it
+ * going away). onChange fires after every probe; returns a stop function.
+ */
+export function watchAi(onChange: (st: AiStatus) => void): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = async (): Promise<void> => {
+    const st = await probeAi();
+    if (stopped) return;
+    onChange(st);
+    timer = setTimeout(
+      () => void tick(),
+      st.live ? LIVE_POLL_MS : OFFLINE_POLL_MS,
+    );
+  };
+  void tick();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+export const REPO_URL = "https://github.com/johnhain-msft/github_game";
+
+export interface SetupStep {
+  label: string;
+  detail: string;
+  cmds: string[];
+  state: "done" | "now" | "todo";
+}
+
+/**
+ * The guided-setup checklist the wizard modal renders. The game can't run
+ * anything on the player's machine, but it CAN coordinate: each step is a
+ * copy-paste command, and the probe loop ticks steps off live as the
+ * companion appears (found) and the login lands (live). Pure — tested.
+ */
+export function setupSteps(st: AiStatus): SetupStep[] {
+  return [
+    {
+      label: "START THE COMPANION",
+      detail: st.found
+        ? "found it — a companion is answering on this machine."
+        : "one-time: clone the game (needs git + Node 18+), then run the companion. " +
+          "Already have the folder? Just the second line. No install, no build.",
+      cmds: st.found
+        ? []
+        : [`git clone ${REPO_URL}.git`, "node github_game/play-ai.mjs"],
+      state: st.found ? "done" : "now",
+    },
+    {
+      label: "SIGN IN TO GITHUB",
+      detail: st.live
+        ? "signed in — the companion is borrowing your GitHub CLI session."
+        : "the companion uses your GitHub CLI login — no keys, no copy-paste. " +
+          "Already signed in? This ticks itself off.",
+      cmds: st.live ? [] : ["gh auth login"],
+      state: st.live ? "done" : st.found ? "now" : "todo",
+    },
+    {
+      label: "THE MIST LIFTS",
+      detail: st.live
+        ? `LIVE — ${st.model} hums at your shoulder. Walk into the Commons.`
+        : "nothing to run — the game checks every few seconds and opens the gate on its own.",
+      cmds: [],
+      state: st.live ? "done" : "todo",
+    },
+  ];
 }
 
 export async function aiChat(
   messages: ChatMsg[],
 ): Promise<{ content: string; tokens: number | null }> {
-  const res = await fetch("/ai/chat", {
+  const res = await fetch(`${base}/ai/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ messages }),

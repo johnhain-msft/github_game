@@ -10,6 +10,14 @@
  *   model:         PTS_MODEL env var, default openai/gpt-4o-mini
  *   usage:         node play-ai.mjs   → http://localhost:8731
  *
+ * You can also start this WHILE the game is already open somewhere else
+ * (vite dev, the offline file:// build): the game re-probes every few
+ * seconds and the Copilot link lights up in place — no relaunch. That is
+ * why /ai/* answers CORS for local pages (localhost origins and the
+ * "null" origin a file:// page sends). The gh token never leaves this
+ * process; the worst a hostile local page could do is spend some quota
+ * while the companion runs, and replies are capped at 400 tokens.
+ *
  * Playing the Commons talks to the real GitHub Copilot API on your account.
  * The game shows the same warning before letting you in.
  */
@@ -33,6 +41,15 @@ function ghToken() {
       resolve(err ? null : stdout.trim() || null);
     });
   });
+}
+
+// local pages only: localhost/127.0.0.1 origins, plus "null" (file:// build)
+const LOCAL_PAGE = /^(https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|null)$/;
+
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  if (!origin || !LOCAL_PAGE.test(origin)) return {};
+  return { "access-control-allow-origin": origin, vary: "origin" };
 }
 
 const MIME = {
@@ -76,9 +93,27 @@ function readBody(req) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const cors = corsHeaders(req);
+  if (req.url?.startsWith("/ai/") && req.method === "OPTIONS") {
+    res.writeHead(204, {
+      ...cors,
+      "access-control-allow-methods": "GET, POST",
+      "access-control-allow-headers": "content-type",
+      "access-control-max-age": "600",
+    });
+    res.end();
+    return;
+  }
+  // a foreign (non-local) page must not spend the player's Copilot quota,
+  // even via a preflight-free text/plain POST
+  if (req.url?.startsWith("/ai/") && req.headers.origin && !LOCAL_PAGE.test(req.headers.origin)) {
+    res.writeHead(403, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "cross-origin access is limited to local pages" }));
+    return;
+  }
   if (req.url === "/ai/health") {
     const token = await ghToken();
-    res.writeHead(200, { "content-type": "application/json" });
+    res.writeHead(200, { ...cors, "content-type": "application/json" });
     res.end(JSON.stringify({ ok: !!token, model: MODEL, source: token ? "gh" : "none" }));
     return;
   }
@@ -86,7 +121,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const token = await ghToken();
       if (!token) {
-        res.writeHead(503, { "content-type": "application/json" });
+        res.writeHead(503, { ...cors, "content-type": "application/json" });
         res.end(JSON.stringify({ error: "no GitHub token — run `gh auth login` or set GITHUB_TOKEN" }));
         return;
       }
@@ -107,11 +142,11 @@ const server = http.createServer(async (req, res) => {
       });
       const json = await upstream.json().catch(() => ({}));
       if (!upstream.ok) {
-        res.writeHead(upstream.status, { "content-type": "application/json" });
+        res.writeHead(upstream.status, { ...cors, "content-type": "application/json" });
         res.end(JSON.stringify({ error: json?.error?.message ?? `upstream ${upstream.status}` }));
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(200, { ...cors, "content-type": "application/json" });
       res.end(
         JSON.stringify({
           content: json.choices?.[0]?.message?.content ?? "",
@@ -120,12 +155,23 @@ const server = http.createServer(async (req, res) => {
         }),
       );
     } catch (e) {
-      res.writeHead(500, { "content-type": "application/json" });
+      res.writeHead(500, { ...cors, "content-type": "application/json" });
       res.end(JSON.stringify({ error: String(e?.message ?? e) }));
     }
     return;
   }
   serveStatic(req, res);
+});
+
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`✗ port ${PORT} is already in use — another copy of play-ai.mjs (or an old game server) is running there.`);
+    console.error(`  see who:       lsof -nP -iTCP:${PORT} -sTCP:LISTEN`);
+    console.error(`  or use a different port:  PTS_PORT=8732 node play-ai.mjs  (then open the game with ?ai=8732)`);
+  } else {
+    console.error(`✗ server error: ${err.message}`);
+  }
+  process.exit(1);
 });
 
 server.listen(PORT, () => {
