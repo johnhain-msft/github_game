@@ -10,10 +10,12 @@ while under judging.
 
 ![Gameplay demo: the prologue quest beacons, Main Street, and the first terminal fight](docs/demo.gif)
 
-_(~48-second loop: new game → quest beacons point the way → the Recruiter and
-Mona on Main Street → the training drone teaches terminal combat. Note the
-✎ NEW SKILL walkthrough that appears the first time `git init` is expected —
-mastered skills drop the hand-holding.)_
+_(~68-second loop: new game → quest beacons point the way → the Recruiter and
+Mona on Main Street → the training drone teaches terminal combat (watch the
+✎ NEW SKILL walkthrough appear the first time `git init` is expected) → then
+into the districts: solving the Detached HEAD's puzzle vault with `git log` +
+`cherry-pick`, looting it, meeting the ghost Archivist, and a glimpse of the
+Prompt Sphinx guarding its own treasure.)_
 
 ## The pitch
 
