@@ -1,0 +1,10 @@
+control,owner,date,evidence_link,notes
+"TEMPLATE — org: YOUR-ORG. One row per owner-attested control. API-verifiable facts do NOT belong here (see 14-verification.md).",,,,
+D2 counsel sign-off on public-code posture,PLACEHOLDER-NAME (security lead),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D2,required only if D2 deviates from Blocked
+D3 feature/model enablement screenshot current,PLACEHOLDER-NAME (org owner),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D3,UI-only toggles; re-attest each governance review
+D4 telemetry & retention statement published,PLACEHOLDER-NAME (security lead),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D4,statement shipped with responsible-use note
+D7 escalation path written and named,PLACEHOLDER-NAME (spend owner),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D7,written BEFORE any threshold fired
+D11 responsible-use communication sent to all seat holders,PLACEHOLDER-NAME (platform lead),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D11,sent before seat activation; list of recipients attached
+D11 training completion for pilot cohort,PLACEHOLDER-NAME (engineering lead),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D11-training,completion export attached
+D10 dormancy notices issued with 14-day reply window,PLACEHOLDER-NAME (seat owner),YYYY-MM-DD,https://YOUR-ORG.example.com/records/D10,notice copies attached; removals only after window
+Exception: <describe>,PLACEHOLDER-NAME (accountable owner),YYYY-MM-DD,https://YOUR-ORG.example.com/records/EX-001,exceptions expire; set a review-by date

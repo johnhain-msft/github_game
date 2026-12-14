@@ -1,0 +1,73 @@
+# Copilot governance policy baseline — decision record, machine-readable form.
+# BLUEPRINT ONLY: this file records decisions; it does not and cannot apply them.
+# Replace placeholders (YOUR-ORG, YOUR-ENTERPRISE, names, amounts) with the
+# outcomes of the decision session (04-decision-framework.md).
+# Tags mirror 02-supported-decisions.md: default = module baseline adopted
+# unchanged; adaptable = organization-specific choice made in session.
+
+org: YOUR-ORG
+enterprise: YOUR-ENTERPRISE # omit if not enterprise-managed
+billing_model: premium-requests # or: ai-credits (verify before quoting numbers)
+decided_on: "2026-12-14"
+review_by: "2027-01-14"
+
+policies:
+  enablement_scope: # D1
+    tag: default
+    value: selected-teams # named seats via team membership; never "everyone" at start
+    api_evidence: GET /orgs/YOUR-ORG/copilot/billing -> seat_management_setting
+  public_code_suggestions: # D2
+    tag: default
+    value: blocked
+    api_evidence: GET /orgs/YOUR-ORG/copilot/billing -> public_code_suggestions
+    note: if changed to "allowed", counsel sign-off goes in the attestation ledger
+  feature_model_enablement: # D3
+    tag: adaptable
+    ga_features_only: true
+    preview_features: disabled
+    allowed_models: [] # named list reviewed by the security lead
+    api_evidence: none # UI-only toggles: screenshot + owner attestation
+  telemetry_retention_statement: # D4
+    tag: default
+    published: false # flips true when the statement ships with the D11 note
+    evidence: attestation
+  content_exclusions: # D4 adaptable extension
+    tag: adaptable
+    repos: [] # e.g. YOUR-ORG/YOUR-REPO patterns excluded from Copilot context
+
+ownership:
+  seat_owner: # D5 — assigns and reclaims seats
+    name: PLACEHOLDER-NAME
+    contact: seat-owner@example.com
+  spend_owner: # D6 — answers for the bill; first recipient of budget alerts
+    name: PLACEHOLDER-NAME
+    contact: spend-owner@example.com
+    deputy: PLACEHOLDER-NAME
+
+budget: # D7 / D8
+  tag: adaptable
+  monthly_amount_usd: 0 # decided in session; see 08 for synthetic example
+  alert_thresholds_percent: [50, 75, 90] # default shape
+  enforcement: alert-only # or: hard-stop (trade-off in 02 D7)
+  overage: disabled # D8 default until first governance review
+  escalation_sla_business_days: 2
+  api_evidence: GET /organizations/YOUR-ORG/settings/billing/budgets
+
+rollout: # D9
+  tag: default-shape
+  phases:
+    - { name: pilot, seats: 10, duration_weeks: 6, owner: engineering-leads }
+    - { name: expansion, seats: 50, owner: platform-lead }
+    - { name: org-wide, seats: 200, owner: platform-lead }
+
+dormancy: # D10
+  tag: default
+  inactivity_threshold_days: 90
+  notice_period_days: 14 # written notice, reply window, BEFORE any removal
+  api_evidence: GET /orgs/YOUR-ORG/copilot/billing/seats -> last_activity_at
+
+review: # D12
+  tag: default
+  cadence: monthly-first-quarter-then-quarterly
+  standing_agenda:
+    [seats, metrics, spend-vs-budget, exceptions, attestation-ledger]

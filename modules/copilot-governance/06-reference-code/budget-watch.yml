@@ -1,0 +1,69 @@
+# budget-watch.yml — scheduled spend-vs-threshold check (GitHub Actions)
+#
+# BLUEPRINT — SANDBOX ONLY until a customer owner approves deployment.
+# Install into a governance repo (e.g. YOUR-ORG/YOUR-REPO) only after the
+# org owner and the named spend owner have signed the D7 decision record.
+# The workflow is read-only against the billing API; when a threshold fires
+# it opens an issue assigned to the spend owner — it never changes policy,
+# seats, or budgets itself. Humans escalate; automation only notices.
+#
+# Setup (customer-executed):
+#   - Replace YOUR-ORG / YOUR-REPO placeholders.
+#   - Create a fine-grained PAT with read-only org billing access, stored as
+#     the repo/environment secret COPILOT_BILLING_TOKEN (never a classic
+#     org-admin token; see 11-security-and-governance.md for token hygiene).
+#   - Set BUDGET_USD and THRESHOLD_PCT to the signed D7 values.
+#   - Endpoint paths verified 2026-12-14; re-verify per 15-maintenance-and-sources.md.
+
+name: copilot-budget-watch
+
+on:
+  schedule:
+    - cron: "17 6 * * 1-5" # business mornings UTC; adapt to the org's day
+  workflow_dispatch: {} # manual run still requires repo write access
+
+permissions:
+  issues: write
+  contents: read
+
+env:
+  ORG: YOUR-ORG
+  BUDGET_USD: "4500" # from the signed D7 decision record
+  THRESHOLD_PCT: "75" # D7 ladder is 50/75/90; this job watches one rung
+
+jobs:
+  check-spend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Month-to-date Copilot net spend vs threshold
+        id: spend
+        env:
+          GH_TOKEN: ${{ secrets.COPILOT_BILLING_TOKEN }}
+        run: |
+          YEAR=$(date -u +%Y); MONTH=$(date -u +%-m)
+          MTD=$(gh api -H "X-GitHub-Api-Version: 2026-03-10" \
+            "/organizations/${ORG}/settings/billing/usage?year=${YEAR}&month=${MONTH}" \
+            | jq '[.usageItems[] | select(.product | test("copilot"; "i")) | .netAmount] | add // 0')
+          PCT=$(jq -n --argjson m "$MTD" --argjson b "$BUDGET_USD" '($m / $b * 100) | floor')
+          echo "mtd=$MTD" >> "$GITHUB_OUTPUT"
+          echo "pct=$PCT" >> "$GITHUB_OUTPUT"
+          echo "fired=$([ "$PCT" -ge "$THRESHOLD_PCT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Open escalation issue for the spend owner
+        if: steps.spend.outputs.fired == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --repo "${ORG}/YOUR-REPO" \
+            --title "Copilot budget threshold fired: ${{ steps.spend.outputs.pct }}% of \$${BUDGET_USD}" \
+            --label "copilot-governance" \
+            --body "Month-to-date net Copilot spend: \$${{ steps.spend.outputs.mtd }} (${{ steps.spend.outputs.pct }}% of budget).
+
+          Follow the WRITTEN escalation path (03-reference-architecture.md):
+          1. Spend owner triages within the decided SLA (default 2 business days).
+          2. Pull evidence: seat-report.sh and usage-report.sh (06-reference-code).
+          3. Decide: cap overage / adjust policy / coach outliers / re-baseline budget.
+          4. Record the decision + evidence link in attestation-ledger.csv.
+
+          This issue was opened by automation; every action beyond it is a human decision."

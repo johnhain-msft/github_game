@@ -32,6 +32,7 @@ import {
   type PlayerAgent,
   type TriggerId,
 } from "../engine/agents";
+import { actionPlan } from "../engine/actionplan";
 import { ALL_LEVELS, WORLDS, type WorldMeta } from "../game/worlds/registry";
 import {
   DECOR,
@@ -455,6 +456,20 @@ export class Modals {
     note.textContent =
       "Your command replay, exactly as fought. Replay the level any time from its district door.";
     box.appendChild(note);
+    box.appendChild(
+      this.btn("EXPORT ACTION PLAN 📋", () => {
+        const md = actionPlan(t);
+        void navigator.clipboard?.writeText(md).catch(() => undefined);
+        const blob = new Blob([md], { type: "text/markdown" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `action-plan-${t.levelId}.md`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        note.textContent =
+          "Action plan exported (clipboard + download) — blueprint, not deployment: a named owner authorizes.";
+      }),
+    );
     box.appendChild(this.btn("CLOSE", () => close()));
   }
 

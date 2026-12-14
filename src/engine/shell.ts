@@ -23,6 +23,8 @@ const ENT_GROUPS = new Set([
   "dormant",
   "policy",
   "seats",
+  "budget",
+  "attest",
   "ent",
   "app",
 ]);

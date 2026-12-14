@@ -105,6 +105,38 @@ shut down SLOPBOT 9000 with grounded, constrained prompting.
 - Player-named protagonist; avatar (skin/hair/style/jacket + unlockable
   cosmetics) and all language are gender-neutral.
 
+## The Golden Path Workbench — enablement modules
+
+The game doubles as the **Governance Gauntlet**: the hands-on, zero-account,
+zero-AI-required sandbox-lab surface of a reusable CSA enablement layer. The
+documentation surfaces live in [`modules/`](modules/) — two complete launch
+modules, **Repository Rulesets** and **Copilot Governance**, each shipping
+all 16 challenge deliverables (purpose, supported decisions, reference
+architecture, decision framework with every choice tagged **Default** vs
+**Adaptable**, prerequisites, reference code with `YOUR-ORG` placeholders
+and approval gates, sandbox lab, synthetic scenario, pitfalls, roles,
+security, customer-safe summary, readiness checklist, before/after
+verification, maintenance owner, and a reuse README).
+
+- **Module contract linter** — `test/modules.test.ts` gates every module on
+  all 16 deliverables plus guardrails (no customer data, no secrets,
+  defaults-vs-choices tagging, approval-gated scripts). Adding a third
+  module = one folder + one list entry; the engine never changes.
+- **Action Plan exporter** — any trophy on the shelf exports a customer-ready
+  **Governance Action Plan**: the lab's sandbox-verified commands with
+  placeholders applied, a before/after verification checklist, and an
+  ownership block (accountable owner, next step, review date). Blueprint,
+  not deployment.
+- **In-game governance depth** — the Gatehouse lab covers classic-vs-ruleset
+  coexistence and **time-boxed bypass actors with written rationale**
+  (`gh ruleset bypass`); the Boardroom covers **budget thresholds, a named
+  spend owner** (`gh budget`), and an **Owner Attestation Ledger**
+  (`gh attest`) for evidence no API can collect.
+
+See [`modules/README.md`](modules/README.md) for the schema and
+[`docs/SUBMISSION.md`](docs/SUBMISSION.md) for the paste-ready challenge
+description.
+
 ## Live Copilot mode (the Commons)
 
 The Copilot Commons talks to the **real GitHub Copilot API** — you just chat

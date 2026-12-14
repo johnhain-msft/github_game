@@ -8,11 +8,19 @@
 import type { HubPR, HubRepo, HubVM } from "./hubvm";
 import { L, type OutLine, type ShellEnv, err, out, stripQuotes } from "./shell";
 
+export interface RulesetBypass {
+  actor: string;
+  reason: string;
+  days: number;
+}
+
 export interface Ruleset {
   branch: string;
   requiredReviews: number;
   requireCodeowners: boolean;
   blockForcePush: boolean;
+  /** time-boxed exceptions: named actor, written reason, expiry in days */
+  bypass: RulesetBypass[];
 }
 
 function flagVal(args: string[], flag: string): string | undefined {
@@ -55,6 +63,7 @@ export function rulesetCmd(
         requiredReviews: reviews,
         requireCodeowners: args.includes("--require-codeowners"),
         blockForcePush: args.includes("--block-force-push"),
+        bypass: [],
       };
       r.rulesets = r.rulesets.filter((x) => x.branch !== branch);
       r.rulesets.push(rs);
@@ -76,16 +85,62 @@ export function rulesetCmd(
     }
     case "list":
       return r.rulesets.length
-        ? r.rulesets.map((x) =>
+        ? r.rulesets.flatMap((x) => [
             out(
               `${x.branch}\treviews:${x.requiredReviews}${x.requireCodeowners ? "\tcodeowners" : ""}${x.blockForcePush ? "\tno-force-push" : ""}`,
             ),
-          )
+            ...x.bypass.map((b) =>
+              out(
+                `  bypass: ${b.actor} — "${b.reason}" — expires in ${b.days}d`,
+              ),
+            ),
+          ])
         : [out("no rulesets")];
+    case "bypass": {
+      const branch = args[0];
+      const actor = args[1];
+      if (!branch || !actor || branch.startsWith("-") || actor.startsWith("-"))
+        return [
+          err(
+            'usage: gh ruleset bypass <branch> <actor> --reason "<why>" --until <days> -R <repo>',
+          ),
+        ];
+      const rs = r.rulesets.find((x) => x.branch === branch);
+      if (!rs)
+        return [
+          err(
+            `no ruleset on '${branch}' — create the rule before the exception`,
+          ),
+        ];
+      const reason = stripQuotes(flagVal(args, "--reason") ?? "");
+      const days = parseInt(flagVal(args, "--until") ?? "", 10);
+      if (!reason)
+        return [
+          err(
+            "--reason is required — an exception without a written rationale is just a hole",
+          ),
+        ];
+      if (!(days >= 1))
+        return [
+          err("--until <days> is required — open-ended bypasses never close"),
+        ];
+      rs.bypass = rs.bypass.filter((b) => b.actor !== actor);
+      rs.bypass.push({ actor, reason, days });
+      return [
+        L(
+          "ok",
+          `✓ bypass on ${r.name}:${rs.branch} — ${actor}, "${reason}", expires in ${days}d`,
+        ),
+        L(
+          "sim",
+          "(sim) real world: rulesets name bypass actors (roles, teams, apps). Time-box every exception, write the reason down, and put the bypass list on a review cadence",
+        ),
+      ];
+    }
     default:
       return [
         err(
-          "gh ruleset: create <branch> --require-reviews <n> [--require-codeowners] [--block-force-push] | list",
+          'gh ruleset: create <branch> --require-reviews <n> [--require-codeowners] [--block-force-push] | list | bypass <branch> <actor> --reason "<why>" --until <days>',
         ),
       ];
   }

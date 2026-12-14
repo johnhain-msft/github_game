@@ -67,6 +67,16 @@ export class EnterpriseVM {
   /** the audit-detective verdict slot; `culprit` is the answer key */
   culprit: string | null = null;
   accused: string | null = null;
+  /** Copilot spend governance: a cap, an alert threshold, and a named owner */
+  budget = {
+    limitUsd: 0,
+    alertPct: 0,
+    owner: "",
+    premiumUsed: 870,
+    premiumIncluded: 1000,
+  };
+  /** controls an API can't prove — a named owner signs instead */
+  attestations: Array<{ control: string; owner: string }> = [];
   private seq = 0;
 
   log(
@@ -95,6 +105,10 @@ export class EnterpriseVM {
         return this.policyCmd(action, args.slice(2));
       case "seats":
         return this.seatsCmd(action, args.slice(2));
+      case "budget":
+        return this.budgetCmd(action, args.slice(2));
+      case "attest":
+        return this.attestCmd(action, args.slice(2));
       case "ent":
         return this.entCmd(args.slice(1));
       case "app":
@@ -102,7 +116,7 @@ export class EnterpriseVM {
       default:
         return [
           err(
-            `gh ${group}: api | org | webhook | audit | dormant | policy | seats | ent | app`,
+            `gh ${group}: api | org | webhook | audit | dormant | policy | seats | budget | attest | ent | app`,
           ),
         ];
     }
@@ -562,6 +576,118 @@ export class EnterpriseVM {
       }
       default:
         return [err("gh seats: list | assign <login> | revoke <login>")];
+    }
+  }
+
+  // ---------- spend governance + the attestation ledger ----------
+
+  private budgetCmd(action: string, args: string[]): OutLine[] {
+    switch (action) {
+      case "set": {
+        const usd = parseInt(args[0] ?? "", 10);
+        const ai = args.indexOf("--alert");
+        const pct = ai !== -1 ? parseInt(args[ai + 1] ?? "", 10) : NaN;
+        if (!(usd >= 1))
+          return [err("usage: gh budget set <usd> --alert <pct>")];
+        if (!(pct >= 1 && pct <= 100))
+          return [
+            err(
+              "--alert <pct> is required — a threshold nobody hears cross is just a number",
+            ),
+          ];
+        this.budget.limitUsd = usd;
+        this.budget.alertPct = pct;
+        return [
+          L("ok", `✓ Copilot budget: $${usd}/mo, alert at ${pct}%`),
+          L(
+            "sim",
+            "(sim) real world: Billing → Budgets and alerts. Premium requests over the included allowance bill per-request — cap them or watch them",
+          ),
+        ];
+      }
+      case "owner": {
+        const login = args[0];
+        if (!login || !this.members.some((m) => m.login === login))
+          return [
+            err(
+              `'${login ?? ""}' is not an org member — spend needs a name that answers`,
+            ),
+          ];
+        this.budget.owner = login;
+        return [
+          L("ok", `✓ spend owner: ${login} — the alert now has a name on it`),
+          L(
+            "sim",
+            "(sim) real world: billing managers get the threshold email. Seat approval and spend accountability can be different people — name both",
+          ),
+        ];
+      }
+      case "status": {
+        if (!this.budget.limitUsd)
+          return [err("no budget set — gh budget set <usd> --alert <pct>")];
+        const { premiumUsed: used, premiumIncluded: inc } = this.budget;
+        const pct = Math.round((used / inc) * 100);
+        const alerting = pct >= this.budget.alertPct;
+        return [
+          out(
+            `budget: $${this.budget.limitUsd}/mo   alert: ${this.budget.alertPct}%   owner: ${this.budget.owner || "(unassigned!)"}`,
+          ),
+          out(`premium requests: ${used}/${inc} included (${pct}%)`),
+          alerting
+            ? out(
+                `⚠ ALERT — threshold crossed. Escalation: ${this.budget.owner || "(no owner!)"} reviews the usage report, then trims seats or raises the cap`,
+              )
+            : L("ok", "under threshold — the meter is watched, not feared"),
+          L(
+            "sim",
+            "(sim) write the escalation path down BEFORE the threshold fires: alerts are governance; invoices are archaeology",
+          ),
+        ];
+      }
+      default:
+        return [
+          err("gh budget: set <usd> --alert <pct> | owner <login> | status"),
+        ];
+    }
+  }
+
+  private attestCmd(action: string, args: string[]): OutLine[] {
+    switch (action) {
+      case "record": {
+        const control = args[0];
+        const oi = args.indexOf("--owner");
+        const owner = oi !== -1 ? args[oi + 1] : undefined;
+        if (!control || control.startsWith("-") || !owner)
+          return [err("usage: gh attest record <control> --owner <login>")];
+        if (!this.members.some((m) => m.login === owner))
+          return [
+            err(
+              `'${owner}' is not an org member — attestation needs a real name`,
+            ),
+          ];
+        this.attestations = this.attestations.filter(
+          (a) => a.control !== control,
+        );
+        this.attestations.push({ control, owner });
+        return [
+          L("ok", `✓ attestation recorded: ${control} — owner: ${owner}`),
+          L(
+            "sim",
+            "(sim) APIs prove configuration, not conduct: responsible-use comms, training, exception sign-off get a NAMED owner's signature. The ledger ships with the evidence pack",
+          ),
+        ];
+      }
+      case "list":
+        return this.attestations.length
+          ? [
+              out("OWNER ATTESTATION LEDGER"),
+              ...this.attestations.map((a) =>
+                out(`  ${a.control}\towner: ${a.owner}`),
+              ),
+            ]
+          : [out("no attestations recorded")];
+      default:
+        return [err("gh attest: record <control> --owner <login> | list")];
     }
   }
 

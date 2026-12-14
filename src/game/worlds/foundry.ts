@@ -738,8 +738,22 @@ export const FOUNDRY_ENCOUNTERS: EncounterDef[] = [
         files: ["docs/manual.md"],
       });
       r.seq = 1;
+      // the dock predates rulesets: a classic protection rule still guards main
+      r.protection = { requiredReviews: 1, blockForcePush: false };
     },
     objectives: [
+      {
+        id: "oldgate",
+        desc: "Survey the OLD gate first: gh repo view dockyard",
+        check: (v) => ran(v, "gh repo view"),
+        hints: [
+          "type: gh repo view dockyard — read the branch-protection line",
+        ],
+        teach:
+          "classic branch protection still guards main — invisible and single-layer. When classic and rulesets coexist, the STRICTEST rule wins; migrate deliberately instead of stacking mysteries.",
+        credit: ["gh repo view"],
+        xp: 5,
+      },
       {
         id: "owners",
         desc: 'Declare who owns the docs: echo "docs/ @mona" > .github/CODEOWNERS',
@@ -789,17 +803,46 @@ export const FOUNDRY_ENCOUNTERS: EncounterDef[] = [
         credit: ["gh pr review", "gh pr merge"],
         xp: 20,
       },
+      {
+        id: "exception",
+        desc: 'Govern the exception: gh ruleset bypass main release-bot --reason "hotfix window" --until 7 -R dockyard',
+        check: (v) =>
+          !!v.hub.repos["dockyard"]?.rulesets.some((rs) =>
+            rs.bypass.some((b) => b.actor === "release-bot" && b.days <= 30),
+          ),
+        hints: [
+          "a bypass actor is governance, not cheating: named actor, written reason, expiry.",
+          'type: gh ruleset bypass main release-bot --reason "hotfix window" --until 7 -R dockyard',
+        ],
+        teach:
+          "every real gate needs a side door — the difference between an exception and an incident is a name, a reason, and an expiry date.",
+        credit: ["gh ruleset bypass"],
+        xp: 15,
+      },
+      {
+        id: "auditgate",
+        desc: "Read the exception ledger: gh ruleset list -R dockyard",
+        check: (v) => ran(v, "gh ruleset list"),
+        hints: ["type: gh ruleset list -R dockyard"],
+        teach:
+          "the bypass list is a REVIEW ITEM, not set-and-forget: schedule it, audit who used it, let it expire.",
+        credit: ["gh ruleset list"],
+        xp: 5,
+      },
     ],
     outro: [
       "THE GATE CRASHER takes a run at main… BONK. It slides down the new gate, stunned.",
       '"…there\'s a GATE," it says, with something like respect. It takes a number and waits in line.',
     ],
     solution: [
+      "gh repo view dockyard",
       'echo "docs/ @mona" > .github/CODEOWNERS',
       "gh ruleset create main --require-reviews 1 --require-codeowners --block-force-push -R dockyard",
       "gh pr merge 1 -R dockyard",
       "gh pr review 1 --approve --as mona -R dockyard",
       "gh pr merge 1 -R dockyard",
+      'gh ruleset bypass main release-bot --reason "hotfix window" --until 7 -R dockyard',
+      "gh ruleset list -R dockyard",
     ],
   },
   {

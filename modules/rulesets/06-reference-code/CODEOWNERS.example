@@ -1,0 +1,22 @@
+# CODEOWNERS blueprint (D3) — copy to .github/CODEOWNERS in YOUR-REPO.
+# CODEOWNERS says WHO must review WHAT; the ruleset's
+# require_code_owner_review makes it law. Later rules override earlier ones.
+#
+# Hygiene rules (doc 10 assigns an owner for this file):
+#  - every referenced team must exist in YOUR-ORG and have write access
+#  - review this file on the same cadence as the ruleset decision record
+#  - a stale team here = unmergeable PRs once code-owner review is required
+
+# Fallback owner: everything not matched below
+*                   @YOUR-ORG/platform-engineering
+
+# Build, CI, and workflow definitions — the people who own the pipeline
+/.github/           @YOUR-ORG/platform-engineering
+*.tf                @YOUR-ORG/platform-engineering
+
+# Money paths get the stricter tier (2 approvals via repo-level ruleset)
+/payments/          @YOUR-ORG/payments-team @YOUR-ORG/security
+/billing/           @YOUR-ORG/payments-team
+
+# Docs can move faster — docs team owns prose, not gates
+/docs/              @YOUR-ORG/docs-guild

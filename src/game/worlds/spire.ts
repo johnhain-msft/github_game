@@ -753,7 +753,7 @@ export const SPIRE_ENCOUNTERS: EncounterDef[] = [
     intro: [
       "The Boardroom. A ghost is quietly enabling AI features on every floor, for everyone, forever.",
       'SHADOW ROLLOUT: "Governance is friction! Roll it out! Opt-outs are for COWARDS!"',
-      "(Roll out Copilot like an adult: policy first, boundaries second, seats by name.)",
+      "(Roll out Copilot like an adult: policy first, boundaries second, seats by name, money watched, proof signed.)",
     ],
     setup: (v) => {
       v.ent.members = [
@@ -806,9 +806,56 @@ export const SPIRE_ENCOUNTERS: EncounterDef[] = [
         credit: ["gh seats list"],
         xp: 5,
       },
+      {
+        id: "spendcap",
+        desc: "Money is policy too: gh budget set 100 --alert 80",
+        check: (v) =>
+          v.ent.budget.limitUsd === 100 && v.ent.budget.alertPct === 80,
+        hints: ["type: gh budget set 100 --alert 80"],
+        teach:
+          "a budget threshold turns 'surprising invoice' into 'scheduled conversation' — the alert fires BEFORE finance does.",
+        credit: ["gh budget set"],
+        xp: 10,
+      },
+      {
+        id: "spendowner",
+        desc: "Name the spend owner: gh budget owner mona",
+        check: (v) => v.ent.budget.owner === "mona",
+        hints: ["type: gh budget owner mona"],
+        teach:
+          "seat approval and spend accountability can be different people — the rollout needs BOTH names written down.",
+        credit: ["gh budget owner"],
+        xp: 10,
+      },
+      {
+        id: "watchmeter",
+        desc: "Check the meter: gh budget status",
+        check: (v) => ran(v, "gh budget status"),
+        hints: ["type: gh budget status"],
+        teach:
+          "premium requests at 87% — and the escalation path was written down BEFORE the threshold. That's the whole trick.",
+        credit: ["gh budget status"],
+        xp: 5,
+      },
+      {
+        id: "attest",
+        desc: "Not everything is an API: gh attest record copilot-aup --owner mona",
+        check: (v) =>
+          v.ent.attestations.some(
+            (a) => a.control === "copilot-aup" && a.owner === "mona",
+          ),
+        hints: [
+          "the responsible-use message went out — but no API can prove a conversation happened.",
+          "type: gh attest record copilot-aup --owner mona",
+        ],
+        teach:
+          "configuration you can diff; conduct you ATTEST. A named owner signs that the responsible-use comms shipped — the ledger is the evidence.",
+        credit: ["gh attest record"],
+        xp: 15,
+      },
     ],
     outro: [
-      "The shadow checks the policy list, the seat ledger, the boundary… and finds no gap to haunt.",
+      "The shadow checks the policy list, the seat ledger, the budget alarm, the attestation ledger… and finds no gap to haunt.",
       'SHADOW ROLLOUT dissolves into meeting minutes: "rollout: governed. motion carries."',
     ],
     solution: [
@@ -817,6 +864,10 @@ export const SPIRE_ENCOUNTERS: EncounterDef[] = [
       "gh seats assign mona",
       "gh seats assign pip",
       "gh seats list",
+      "gh budget set 100 --alert 80",
+      "gh budget owner mona",
+      "gh budget status",
+      "gh attest record copilot-aup --owner mona",
     ],
   },
   {
