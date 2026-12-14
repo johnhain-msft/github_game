@@ -20,7 +20,7 @@ you unlock the **"skill-writing skill" (Skill Forge)**; same ladder again for
 **agents**. For GitHub-education topics, mastery moves you **from CLI commands to an
 unlocked GUI** — the GUI is earned by demonstrating you know what it does. GitHub
 **Actions labs come later**: ship a visibly **locked room with a "coming soon"** sign.
-Built for a hackathon with permission from GitHub and Microsoft; private for now.
+Built for a hackathon with permission from GitHub and Microsoft; Apache-2.0 licensed.
 
 ## Fixed decisions
 

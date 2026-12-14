@@ -5,8 +5,8 @@ that teaches **git**, **GitHub administration**, and **GitHub Copilot** —
 where the combat is a real terminal and the enemies are rogue AIs trying to
 take over the software marketplace.
 
-Built for a hackathon, with permission from GitHub and Microsoft. Private
-while under judging.
+Built for a hackathon, with permission from GitHub and Microsoft.
+Licensed under [Apache-2.0](LICENSE).
 
 ![Gameplay demo: the prologue quest beacons, Main Street, and the first terminal fight](docs/demo.gif)
 
