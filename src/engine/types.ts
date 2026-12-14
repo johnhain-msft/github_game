@@ -61,6 +61,8 @@ export interface LevelData {
   music?: string;
   /** Art/backdrop key (floor + ambience theme). */
   backdrop?: string;
+  /** companions stay home on this level (puzzle floors, cutscenes) */
+  noCompanion?: boolean;
 }
 
 /** Events emitted by the movement step — the UI replays these; sims assert on them. */
@@ -76,4 +78,14 @@ export type StepEvent =
   | { type: "shop" }
   | { type: "mirror" }
   | { type: "shelf" }
-  | { type: "step"; at: Vec };
+  | { type: "step"; at: Vec }
+  /** a deployed agent companion fetched a coin (coin value, no XP) */
+  | { type: "companionCoin"; at: Vec; index: number }
+  /** scout module: the companion found and pinged a quest target */
+  | { type: "companionPing"; at: Vec; index: number }
+  /** greet module: the companion said hello to a townsperson */
+  | { type: "companionGreet"; at: Vec; npc: string }
+  /** patrol module: a Syndicate bot is close — heads up */
+  | { type: "companionAlert"; at: Vec }
+  /** tidy module: a decor piece got a dusting and a sparkle */
+  | { type: "companionTidy"; at: Vec };

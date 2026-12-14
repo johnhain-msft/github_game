@@ -1,18 +1,27 @@
 /**
- * The Prologue quest — onboarding as story. A persistent quest banner walks a
- * new Dev from their bed to their first terminal victory. Nothing is gated:
- * impatient players can walk straight into a district; the quest guides.
- * Steps advance via flags the app sets on story events.
+ * Quests — guidance as story, one per act. A persistent quest banner walks the
+ * Dev toward the next beat. Nothing is gated: impatient players can walk
+ * straight into a district; the quest guides. Steps advance via flags the app
+ * sets on story events.
  */
 
 import type { SaveData } from "../engine/progress";
 import type { EntitySpec } from "../engine/types";
+import { actWorlds } from "./worlds/registry";
 
 export interface QuestStep {
   flag: string;
   banner: string;
   /** which entity (in which level) the renderer crowns with a “!” beacon */
   target?: { level: string; match: (spec: EntitySpec) => boolean };
+}
+
+export interface QuestDef {
+  id: string;
+  act: number;
+  /** quest shows its banner only while this holds */
+  active: (save: SaveData) => boolean;
+  steps: QuestStep[];
 }
 
 export const PROLOGUE: QuestStep[] = [
@@ -60,15 +69,117 @@ export const PROLOGUE: QuestStep[] = [
       level: "street",
       match: (s) =>
         s.kind === "door" &&
-        ["versionia", "octotower", "commons"].includes(s.target),
+        actWorlds(1)
+          .map((w) => w.id)
+          .includes(s.target),
     },
   },
 ];
 
-/** the first unfinished prologue step, or null once a level has been cleared */
+export const ACT2: QuestStep[] = [
+  {
+    flag: "q_foundry_door",
+    banner:
+      "Monday: report to the Foundry — the old blast doors on Main Street",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "foundry",
+    },
+  },
+  {
+    flag: "clear_foundry",
+    banner: "work the Foundry's floors — clear the shipping district",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "foundry",
+    },
+  },
+  {
+    flag: "q_spire_door",
+    banner:
+      "promotion track: the Spire's elevator waits, east end of Main Street",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "spire",
+    },
+  },
+  {
+    flag: "clear_spire",
+    banner: "govern the enterprise floors — clear the Spire",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "spire",
+    },
+  },
+];
+
+export const ACT3: QuestStep[] = [
+  {
+    flag: "q_academy_door",
+    banner:
+      "enroll at the Agent Academy — east end of Main Street (bring a live Copilot)",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "academy",
+    },
+  },
+  {
+    flag: "clear_academy",
+    banner: "graduate the Academy — instructions, agents, tools, hooks, memory",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "academy",
+    },
+  },
+  {
+    flag: "q_citadel_door",
+    banner: "the Citadel's doors are open. Bring your agents. End this",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "citadel",
+    },
+  },
+  {
+    flag: "clear_citadel",
+    banner: "rehabilitate the Orchestrator — the Core waits on floor five",
+    target: {
+      level: "street",
+      match: (s) => s.kind === "door" && s.target === "citadel",
+    },
+  },
+];
+
+export const QUESTS: QuestDef[] = [
+  {
+    id: "prologue",
+    act: 1,
+    // a cleared level ends the prologue
+    active: (save) => Object.keys(save.trophies).length === 0,
+    steps: PROLOGUE,
+  },
+  {
+    id: "act2",
+    act: 2,
+    // the job starts once Act I's ending has played
+    active: (save) => !!(save.flags.ended_act1 || save.flags.ended),
+    steps: ACT2,
+  },
+  {
+    id: "act3",
+    act: 3,
+    active: (save) => !!save.flags.ended_act2,
+    steps: ACT3,
+  },
+];
+
+/** the first unfinished step of the first active quest, or null */
 export function currentQuestStep(save: SaveData): QuestStep | null {
-  if (Object.keys(save.trophies).length > 0) return null; // a cleared level ends the prologue
-  return PROLOGUE.find((step) => !save.flags[step.flag]) ?? null;
+  for (const q of QUESTS) {
+    if (!q.active(save)) continue;
+    const step = q.steps.find((s) => !save.flags[s.flag]);
+    if (step) return step;
+  }
+  return null;
 }
 
 /** current banner text, or null once the prologue is done */

@@ -26,14 +26,42 @@ Walking into one opens the **terminal**: you defeat The Untracked with
 `git init`, banish the MergeWraith by resolving a real merge conflict, and
 shut down SLOPBOT 9000 with grounded, constrained prompting.
 
-- **Three districts, any order** (people want to learn different things):
-  - **Versionia** — the git cycle, branching, merging & conflicts, remotes,
-    then rebase & cherry-pick in the Replay Chamber
-  - **Octo Tower** — repo visibility, roles & teams, branch protection & PR
-    reviews, security posture
-  - **Copilot Commons** — explain/suggest, prompt craft, context & custom
-    instructions, slash commands + human review
-  - **Actions Foundry** — locked door, _coming soon_ (CI/CD labs land here)
+- **Three acts, seven districts** — a full curriculum (GitHub for Developers
+  Intermediate, GitHub Enterprise Cloud Administration, and Everything GitHub
+  Copilot), played as a town:
+  - **Act I — land the job** (any order):
+    - **Versionia** — the git cycle, branching, merging & conflicts, remotes,
+      then rebase & cherry-pick in the Replay Chamber
+    - **Octo Tower** — repo visibility, roles & teams, branch protection & PR
+      reviews, security posture
+    - **Copilot Commons** — explain/suggest, prompt craft, context & custom
+      instructions, slash commands + human review
+  - **Act II — do the job:**
+    - **The Foundry** — clone & identity, Pages, tags & releases, interactive
+      rebase, cherry-pick, a bisect binary-search duel, conflicts, CODEOWNERS
+      & rulesets, PR review with line-pinned suggestions, reading CI logs,
+      and an IssueOps deploy boss
+    - **The Spire** — enterprise floors: webhooks, Actions settings & runner
+      governance, rulesets & templates, REST + GraphQL, scripts, secret
+      scanning & push protection, an audit-log detective case, people ops,
+      dormant-user care, Copilot governance, and a 40MB secret buried in git
+      history (vault: the App Bazaar)
+  - **Act III — walk into the Syndicate** (requires a live Copilot):
+    - **Agent Academy** — copilot-instructions & AGENTS.md, skills, YOUR OWN
+      authored agents, MCP servers, plugins, the fifteen hook doors, agent
+      memory, the coding agent + review loop, agentic workflows (vaults: LSP
+      & A2A, Fabric)
+    - **Nullware Citadel** — orchestration & swarm plans, spec-driven
+      development & stacked PRs, SDLC gates & marketplace lockdown, the
+      notification funnel, token budgets, agent evals — and the Orchestrator
+      itself, rehabilitated, not destroyed
+- **The Agent Forge**: author **agent cards** in the real `.github/agents`
+  format (live file preview, quality meter), arm them with your macros and
+  skills, then **deploy one to town** — a deterministic companion that
+  follows you, fetches coins, scouts quest beacons, greets townsfolk,
+  patrols for Syndicate bots, or dusts your room. Your cards also fight
+  beside you and star in the Academy/Citadel labs — the orchestration and
+  eval bosses grade YOUR roster.
 - **Trophies with replays**: every cleared level saves a graded trophy —
   stats, lessons practiced, and the full command transcript — reviewable on
   the bedroom shelf. Replaying a level never loses progress; grades only

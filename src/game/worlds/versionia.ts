@@ -701,7 +701,7 @@ export const VERSIONIA_ENCOUNTERS: EncounterDef[] = [
         ],
         teach:
           "the HEAD shudders — someone finally READ the history instead of guessing.",
-        credit: ["git branch"],
+        credit: ["git switch"],
         xp: 25,
       },
       {

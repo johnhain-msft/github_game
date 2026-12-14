@@ -8,12 +8,13 @@ import {
   ERRORS_PER_ATTACK,
   currentObjective,
   encounterCommand,
+  recheckObjectives,
   retryEncounter,
   startEncounter,
   type EncounterDef,
   type EncounterState,
 } from "../engine/encounter";
-import type { OutLine } from "../engine/shell";
+import { KNOWN_COMMANDS, type OutLine } from "../engine/shell";
 import { externalComplete } from "../engine/encounter";
 import { agentsUnlocked, hasPower, type SaveData } from "../engine/progress";
 import {
@@ -46,8 +47,10 @@ export class Terminal {
   private st: EncounterState | null = null;
   private save: SaveData | null = null;
   private onDone: ((r: TerminalResult) => void) | null = null;
+  private onEditAgents:
+    ((st: EncounterState, onEdited: () => void) => void) | null = null;
   private totalHeartsLost = 0;
-  private freeHintUsed = false;
+  private freeHintsUsed = 0;
   private aiMode = false;
   private aiBusy = false;
   private convo: ChatMsg[] = [];
@@ -75,13 +78,15 @@ export class Terminal {
     hearts: number,
     save: SaveData,
     onDone: (r: TerminalResult) => void,
+    onEditAgents?: (st: EncounterState, onEdited: () => void) => void,
   ): void {
     this.save = save;
     this.onDone = onDone;
+    this.onEditAgents = onEditAgents ?? null;
     this.totalHeartsLost = 0;
-    this.freeHintUsed = false;
-    this.st = startEncounter(def, hearts);
-    this.aiMode = def.world === "commons" && aiStatus().live;
+    this.freeHintsUsed = 0;
+    this.st = startEncounter(def, hearts, { roster: save.agents });
+    this.aiMode = !!worldOf(def.world)?.aiGraded && aiStatus().live;
     this.aiBusy = false;
     this.convo = [];
     this.guidedIds.clear();
@@ -104,13 +109,25 @@ export class Terminal {
         kind: "hint",
         text: `✎ new to you: ${fresh.join(", ")} — first-timers get the walkthrough, free. watch for ✎.`,
       });
-    // hired agents make their opening moves
-    if (agentsUnlocked(save) && save.agentHires.length) {
-      for (const name of save.agentHires) {
-        const macro = save.macros.find((m) => m.name === name);
-        if (!macro) continue;
-        this.print({ kind: "sim", text: `[agent:${name}] reporting for duty` });
-        for (const cmd of macro.commands) this.exec(cmd, `agent:${name}`);
+    // agent cards with the fight-start trigger make their opening moves
+    if (agentsUnlocked(save) && save.agents.length) {
+      for (const agent of save.agents) {
+        if (!agent.triggers.includes("fight-start")) continue;
+        const commands = agent.tools.flatMap((tool) => {
+          const macro = save.macros.find((m) => m.name === tool);
+          if (macro) return macro.commands;
+          const skill = save.skills.find((s) => s.name === tool);
+          return skill ? [skill.command] : [];
+        });
+        if (!commands.length) continue;
+        this.print({
+          kind: "sim",
+          text: `[agent:${agent.name}] reporting for duty`,
+        });
+        for (const cmd of commands) {
+          this.exec(cmd, `agent:${agent.name}`);
+          if (this.st.done) break;
+        }
         if (this.st.done) break;
       }
     }
@@ -241,6 +258,27 @@ export class Terminal {
   private renderSkills(): void {
     const save = this.save!;
     this.skillsEl.innerHTML = "";
+    // roster lessons: the player's agent cards ARE the puzzle — edit mid-fight
+    if (this.st?.def.usesRoster && this.onEditAgents) {
+      const eb = document.createElement("button");
+      eb.className = "term-skillbtn macro";
+      eb.textContent = "⚒ EDIT AGENTS";
+      eb.title = "open the Forge — saving a card re-checks the objective";
+      eb.addEventListener("click", () => {
+        this.onEditAgents?.(this.st!, () => {
+          const turn = recheckObjectives(this.st!);
+          for (const l of turn.lines) this.print(l);
+          let won = false;
+          for (const e of turn.events) {
+            if (e.type === "objectiveDone") audio.sfx("objective");
+            if (e.type === "win") won = true;
+          }
+          this.refresh();
+          if (won) this.win();
+        });
+      });
+      this.skillsEl.appendChild(eb);
+    }
     if (!save.skills.length && !save.macros.length) return;
     const label = document.createElement("span");
     label.className = "term-guilabel";
@@ -281,37 +319,11 @@ export class Terminal {
     this.outEl.scrollTop = this.outEl.scrollHeight;
   }
 
-  private static COMMAND_WORDS = new Set([
-    "git",
-    "gh",
-    "ls",
-    "cat",
-    "echo",
-    "touch",
-    "rm",
-    "pwd",
-    "help",
-    "hint",
-    "clear",
-    "context",
-    "instructions",
-    "/tests",
-    "/explain",
-    // easter eggs still fire in live-AI mode
-    "vim",
-    "vi",
-    "emacs",
-    "nano",
-    "sl",
-    "sudo",
-    "xyzzy",
-    "/fix",
-  ]);
-
   private isFreeText(raw: string): boolean {
     const first = raw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
     if (first === "prompt") return true; // sim-mode habit: unwrap and just talk
-    return !Terminal.COMMAND_WORDS.has(first);
+    // KNOWN_COMMANDS is the shell's own registry — one source, no drift
+    return !KNOWN_COMMANDS.has(first);
   }
 
   private exec(raw: string, via?: string): void {
@@ -335,12 +347,14 @@ export class Terminal {
     else this.print({ kind: "out", text: `$ ${raw}` });
 
     // Rubber Duck power: the first hint of each fight is free-er than free
-    if (
-      raw.trim() === "hint" &&
-      hasPower(this.save!, "duck") &&
-      !this.freeHintUsed
-    ) {
-      this.freeHintUsed = true;
+    // (Duck Deux at higher level makes it two)
+    const duckAllowance = hasPower(this.save!, "duck2")
+      ? 2
+      : hasPower(this.save!, "duck")
+        ? 1
+        : 0;
+    if (raw.trim() === "hint" && this.freeHintsUsed < duckAllowance) {
+      this.freeHintsUsed++;
       this.print({
         kind: "hint",
         text: "🦆 the rubber duck answers so the hint counter doesn't have to:",
@@ -394,10 +408,12 @@ export class Terminal {
     this.outEl.scrollTop = this.outEl.scrollHeight;
     try {
       const obj = currentObjective(st);
-      const system = buildSystem(
-        goalFor(obj?.desc ?? "", obj?.ai?.goal),
-        st.def.enemy.name,
-      );
+      const extra = obj?.ai?.context?.(st.vms);
+      const system =
+        buildSystem(
+          goalFor(obj?.desc ?? "", obj?.ai?.goal),
+          st.def.enemy.name,
+        ) + (extra ? `\n\nCurrent player state for grading:\n${extra}` : "");
       this.convo.push({ role: "user", content: text });
       const res = await aiChat([
         { role: "system", content: system },
@@ -465,7 +481,7 @@ export class Terminal {
       : "— victory —";
     // prompt duels show their ingredients openly — no guessing, no hint-dependence
     const rubric = st.vms.copilot.rubric;
-    const isDuel = !!rubric && !!obj && /prompt/i.test(obj.desc);
+    const isDuel = !!rubric && !!obj && (obj.duel ?? /prompt/i.test(obj.desc));
     this.checkEl.classList.toggle("hidden", !isDuel);
     if (isDuel && rubric) {
       this.checkEl.textContent =

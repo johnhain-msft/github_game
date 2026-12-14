@@ -5,7 +5,11 @@
  * `playEncounter` lets tests prove every lesson is solvable by its solution script.
  */
 
+import { ActionsVM } from "./actionsvm";
+import type { ModuleId, PlayerAgent } from "./agents";
+import { AgentVM } from "./agentvm";
 import { CopilotVM } from "./copilotvm";
+import { EnterpriseVM } from "./entvm";
 import { GitVM } from "./gitvm";
 import { HubVM } from "./hubvm";
 import { L, type OutLine, type ShellEnv, createEnv, runShell } from "./shell";
@@ -15,6 +19,14 @@ export interface VMs {
   git: GitVM;
   hub: HubVM;
   copilot: CopilotVM;
+  actions: ActionsVM;
+  ent: EnterpriseVM;
+  agent: AgentVM;
+}
+
+/** per-run context the app injects: the player's authored agent roster */
+export interface EncounterCtx {
+  roster?: PlayerAgent[];
 }
 
 export interface Objective {
@@ -30,8 +42,11 @@ export interface Objective {
   credit?: string[];
   /** world reaction when this objective completes (e.g. a teammate pushes) */
   onDone?: (vms: VMs) => void;
-  /** live-AI mode: what the grader accepts as success for free-text conversation */
-  ai?: { goal: string };
+  /** live-AI mode: what the grader accepts as success for free-text conversation;
+   *  `context` feeds extra state (e.g. the player's agent cards) to the grader */
+  ai?: { goal: string; context?: (vms: VMs) => string };
+  /** show the rubric ingredient checklist for this objective (prompt duels) */
+  duel?: boolean;
   xp: number;
 }
 
@@ -55,6 +70,14 @@ export interface EncounterDef {
   outro: string[];
   /** proof-of-solvability: commands that must clear every objective (asserted in tests) */
   solution: string[];
+  /** this fight reads the player's authored agent cards (shows EDIT AGENTS) */
+  usesRoster?: boolean;
+  /** golden roster fixture so CI can prove roster lessons solvable */
+  solutionCtx?: EncounterCtx;
+  /** reward on victory, e.g. a new companion behavior module */
+  grants?: { module?: ModuleId };
+  /** pre-condition: return a message to block entry (e.g. "author a card first") */
+  requires?: (ctx: EncounterCtx) => string | null;
 }
 
 export type EncEvent =
@@ -85,23 +108,34 @@ export interface EncounterState {
 
 export const ERRORS_PER_ATTACK = 3;
 
-export function createVMs(): VMs {
-  return {
+export function createVMs(ctx?: EncounterCtx): VMs {
+  const vms = {
     env: createEnv(),
     git: new GitVM(),
     hub: new HubVM(),
     copilot: new CopilotVM(),
+    actions: new ActionsVM(),
+    ent: new EnterpriseVM(),
+    agent: new AgentVM(),
   };
+  vms.agent.roster = ctx?.roster ?? [];
+  return vms;
 }
 
 export function startEncounter(
   def: EncounterDef,
   hearts: number,
+  ctx?: EncounterCtx,
 ): EncounterState {
-  const vms = createVMs();
+  const vms = createVMs(ctx);
   vms.env.git = vms.git;
   vms.env.hub = vms.hub;
   vms.env.copilot = vms.copilot;
+  vms.env.actions = vms.actions;
+  vms.env.ent = vms.ent;
+  vms.env.agent = vms.agent;
+  // roster lessons see the player's cards as the real files they are
+  if (def.usesRoster) vms.agent.installRoster(vms.env);
   def.setup?.(vms);
   return {
     def,
@@ -242,9 +276,34 @@ export function encounterCommand(st: EncounterState, raw: string): EncTurn {
   return { lines, events };
 }
 
+/** Re-evaluate the current objective chain after external state changed
+ *  (e.g. the player edited an agent card mid-fight). */
+export function recheckObjectives(st: EncounterState): EncTurn {
+  const lines: OutLine[] = [];
+  const events: EncEvent[] = [];
+  if (st.done || st.downed) return { lines, events };
+  let obj = currentObjective(st);
+  while (obj && obj.check(st.vms)) {
+    completeCurrent(st, lines, events);
+    obj = currentObjective(st);
+  }
+  if (st.current >= st.def.objectives.length && !st.done) {
+    st.done = true;
+    events.push({ type: "win", xp: st.xpEarned });
+  }
+  return { lines, events };
+}
+
 /** Retry after a knock-down: same setup, full hearts, XP/transcript kept out (fresh run). */
-export function retryEncounter(st: EncounterState): EncounterState {
-  return startEncounter(st.def, st.maxHearts);
+export function retryEncounter(
+  st: EncounterState,
+  ctx?: EncounterCtx,
+): EncounterState {
+  return startEncounter(
+    st.def,
+    st.maxHearts,
+    ctx ?? { roster: st.vms.agent.roster },
+  );
 }
 
 /** Headless solvability proof: run the solution script, return the final state. */
@@ -252,8 +311,9 @@ export function playEncounter(
   def: EncounterDef,
   commands: string[],
   hearts = 3,
+  ctx?: EncounterCtx,
 ): EncounterState {
-  const st = startEncounter(def, hearts);
+  const st = startEncounter(def, hearts, ctx ?? def.solutionCtx);
   for (const c of commands) {
     encounterCommand(st, c);
     if (st.done) break;

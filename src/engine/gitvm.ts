@@ -9,6 +9,21 @@
 import { hashHex } from "./rng";
 import { L, type OutLine, type ShellEnv, err, out } from "./shell";
 import { nearest } from "./fuzzy";
+import {
+  cmdBisect,
+  cmdClone,
+  cmdConfig,
+  cmdScrub,
+  cmdTag,
+  logStat,
+  pushTags,
+  rebaseAbort,
+  rebaseContinue,
+  rebaseInteractive,
+  type BisectState,
+  type CloneSource,
+  type RebaseTodo,
+} from "./gitvm-ext";
 
 export interface Commit {
   id: string;
@@ -25,9 +40,19 @@ export class GitVM {
   headBranch: string | null = null;
   /** staged entries: path -> content at add time */
   index: Record<string, string> = {};
-  remote: { url: string; branches: Record<string, string> } | null = null;
+  remote: {
+    url: string;
+    branches: Record<string, string>;
+    tags?: Record<string, string>;
+  } | null = null;
   upstream: Record<string, boolean> = {};
   conflict: { path: string; from: string } | null = null;
+  // Foundry-curriculum state (behavior lives in gitvm-ext.ts)
+  tags: Record<string, { target: string; msg?: string }> = {};
+  config: Record<string, string> = {};
+  bisect: BisectState | null = null;
+  rebaseTodo: RebaseTodo | null = null;
+  cloneSource: CloneSource | null = null;
   private seq = 0;
 
   // ---------- helpers ----------
@@ -111,7 +136,8 @@ export class GitVM {
     return null;
   }
 
-  private newCommit(
+  /** internal, shared with gitvm-ext */
+  newCommit(
     msg: string,
     parents: string[],
     tree: Record<string, string>,
@@ -125,7 +151,8 @@ export class GitVM {
   /** replace tracked files in the working tree with a commit's tree, keep untracked.
    *  prevTree is the tree we are LEAVING — its files must be removed too, or a
    *  file tracked only on the old branch would survive as an untracked stray. */
-  private checkoutTree(
+  /** internal, shared with gitvm-ext */
+  checkoutTree(
     fs: Record<string, string>,
     tree: Record<string, string>,
     prevTree: Record<string, string> = this.headTree(),
@@ -144,10 +171,22 @@ export class GitVM {
   run(args: string[], env: ShellEnv): OutLine[] {
     const sub = args[0];
     if (!sub) return [err("usage: git <command> — try 'git status'")];
-    if (!this.initialized && sub !== "init")
+    if (
+      !this.initialized &&
+      sub !== "init" &&
+      sub !== "clone" &&
+      sub !== "config"
+    )
       return [
         err(
           "fatal: not a git repository (or any of the parent directories): .git",
+        ),
+      ];
+    // an open rebase todo blocks everything except finishing it
+    if (this.rebaseTodo && sub !== "rebase")
+      return [
+        err(
+          "fatal: an interactive rebase is in progress — git rebase --continue (or --abort) first",
         ),
       ];
     switch (sub) {
@@ -183,10 +222,43 @@ export class GitVM {
         return this.cmdPush(args.slice(1));
       case "pull":
         return this.cmdPull(env);
+      case "clone":
+        return cmdClone(this, args.slice(1), env);
+      case "config":
+        return cmdConfig(this, args.slice(1));
+      case "tag":
+        return cmdTag(this, args.slice(1));
+      case "bisect":
+        return cmdBisect(this, args.slice(1));
+      case "scrub":
+        return cmdScrub(this, args.slice(1), env);
       default: {
-        const subs = ["init", "status", "add", "restore", "commit", "log", "diff", "branch", "switch", "checkout", "merge", "cherry-pick", "rebase", "remote", "push", "pull"];
+        const subs = [
+          "init",
+          "status",
+          "add",
+          "restore",
+          "commit",
+          "log",
+          "diff",
+          "branch",
+          "switch",
+          "checkout",
+          "merge",
+          "cherry-pick",
+          "rebase",
+          "remote",
+          "push",
+          "pull",
+          "clone",
+          "config",
+          "tag",
+          "bisect",
+          "scrub",
+        ];
         const guess = nearest(sub, subs);
-        if (guess) return [L("hint", `git: '${sub}' — did you mean 'git ${guess}'?`)];
+        if (guess)
+          return [L("hint", `git: '${sub}' — did you mean 'git ${guess}'?`)];
         return [
           err(
             `git: '${sub}' is not supported in this simulation — the lesson needs only what's taught here`,
@@ -350,8 +422,11 @@ export class GitVM {
   pendingMergeFrom: string | null = null;
 
   private cmdLog(args: string[]): OutLine[] {
+    if (args.includes("--stat")) return logStat(this);
     const branchArg = args.find((a) => !a.startsWith("-") && this.branches[a]);
-    const head = branchArg ? this.commits[this.branches[branchArg]] : this.headCommit();
+    const head = branchArg
+      ? this.commits[this.branches[branchArg]]
+      : this.headCommit();
     if (!head)
       return [
         err("fatal: your current branch 'main' does not have any commits yet"),
@@ -550,8 +625,8 @@ export class GitVM {
     return lines;
   }
 
-  /** files a commit changed relative to its first parent */
-  private diffOf(c: Commit): Record<string, string> {
+  /** files a commit changed relative to its first parent (shared with gitvm-ext) */
+  diffOf(c: Commit): Record<string, string> {
     const parent = c.parents.length ? this.commits[c.parents[0]].tree : {};
     const out: Record<string, string> = {};
     for (const [path, content] of Object.entries(c.tree))
@@ -560,48 +635,80 @@ export class GitVM {
   }
 
   /** resolve a revision: a branch name (its tip) or a commit-id prefix */
-  private findCommit(rev: string): Commit | null {
+  findCommit(rev: string): Commit | null {
     if (this.branches[rev]) return this.commits[this.branches[rev]];
-    const hits = Object.values(this.commits).filter((c) => c.id.startsWith(rev));
+    if (this.tags[rev]) return this.commits[this.tags[rev].target] ?? null;
+    const hits = Object.values(this.commits).filter((c) =>
+      c.id.startsWith(rev),
+    );
     return hits.length === 1 ? hits[0] : null;
   }
 
   private cmdCherryPick(args: string[], env: ShellEnv): OutLine[] {
     const ref = args[0];
-    if (!ref) return [err("usage: git cherry-pick <commit-id>  (ids from git log --oneline)")];
+    if (!ref)
+      return [
+        err("usage: git cherry-pick <commit-id>  (ids from git log --oneline)"),
+      ];
     const pick = this.findCommit(ref);
     if (!pick) return [err(`fatal: bad revision '${ref}'`)];
     const head = this.headCommit();
-    if (!head) return [err("fatal: cherry-pick needs a commit to build on — make one first")];
+    if (!head)
+      return [
+        err("fatal: cherry-pick needs a commit to build on — make one first"),
+      ];
     if (this.isAncestor(pick.id, head.id))
       return [err(`error: commit ${pick.id} is already part of this history`)];
     const diff = this.diffOf(pick);
     if (Object.keys(diff).every((path) => head.tree[path] === diff[path]))
       return [
-        err("The previous cherry-pick is now empty - these changes are already here."),
+        err(
+          "The previous cherry-pick is now empty - these changes are already here.",
+        ),
       ];
     for (const path of Object.keys(diff))
-      if (head.tree[path] !== undefined && head.tree[path] !== (this.commits[pick.parents[0]]?.tree[path] ?? undefined) && head.tree[path] !== diff[path])
+      if (
+        head.tree[path] !== undefined &&
+        head.tree[path] !==
+          (this.commits[pick.parents[0]]?.tree[path] ?? undefined) &&
+        head.tree[path] !== diff[path]
+      )
         return [
           err(`error: could not apply ${pick.id}… ${pick.msg}`),
-          L("sim", "(sim) this cherry-pick would conflict — in real git you'd resolve markers like a merge; pick a commit that doesn't collide"),
+          L(
+            "sim",
+            "(sim) this cherry-pick would conflict — in real git you'd resolve markers like a merge; pick a commit that doesn't collide",
+          ),
         ];
     const c = this.newCommit(pick.msg, [head.id], { ...head.tree, ...diff });
     this.branches[this.headBranch!] = c.id;
     this.checkoutTree(env.fs, c.tree, head.tree);
     return [
       L("ok", `[${this.headBranch} ${c.id}] ${pick.msg}`),
-      out(` 1 commit copied onto ${this.headBranch} (original ${pick.id} is untouched)`),
+      out(
+        ` 1 commit copied onto ${this.headBranch} (original ${pick.id} is untouched)`,
+      ),
     ];
   }
 
   private cmdRebase(args: string[], env: ShellEnv): OutLine[] {
+    if (args[0] === "-i") return rebaseInteractive(this, args.slice(1));
+    if (args[0] === "--continue") return rebaseContinue(this, env);
+    if (args[0] === "--abort") return rebaseAbort(this);
+    if (this.rebaseTodo)
+      return [
+        err(
+          "fatal: an interactive rebase is in progress — git rebase --continue (or --abort)",
+        ),
+      ];
     const ontoName = args[0];
     if (!ontoName || !this.branches[ontoName])
       return [err(`fatal: invalid upstream '${ontoName ?? ""}'`)];
-    if (this.conflict) return [err("error: resolve your current conflict first")];
+    if (this.conflict)
+      return [err("error: resolve your current conflict first")];
     const branch = this.headBranch!;
-    if (ontoName === branch) return [err(`fatal: cannot rebase '${branch}' onto itself`)];
+    if (ontoName === branch)
+      return [err(`fatal: cannot rebase '${branch}' onto itself`)];
     const headId = this.branches[branch];
     const ontoId = this.branches[ontoName];
     if (this.isAncestor(headId, ontoId)) {
@@ -610,7 +717,8 @@ export class GitVM {
       this.checkoutTree(env.fs, this.commits[ontoId].tree);
       return [out(`Fast-forwarded ${branch} to ${ontoName}.`)];
     }
-    if (this.isAncestor(ontoId, headId)) return [out("Current branch is already up to date.")];
+    if (this.isAncestor(ontoId, headId))
+      return [out("Current branch is already up to date.")];
     // commits unique to this branch since the merge base, oldest first
     const unique: Commit[] = [];
     let cur: Commit | undefined = this.commits[headId];
@@ -619,15 +727,24 @@ export class GitVM {
       cur = cur.parents.length ? this.commits[cur.parents[0]] : undefined;
     }
     let tipId = ontoId;
-    const lines: OutLine[] = [out(`First, rewinding head to replay your work on top of ${ontoName}...`)];
+    const lines: OutLine[] = [
+      out(`First, rewinding head to replay your work on top of ${ontoName}...`),
+    ];
     for (const c of unique) {
       const diff = this.diffOf(c);
       const baseTree = this.commits[tipId].tree;
       for (const path of Object.keys(diff))
-        if (baseTree[path] !== undefined && this.commits[c.parents[0]]?.tree[path] !== baseTree[path] && baseTree[path] !== diff[path])
+        if (
+          baseTree[path] !== undefined &&
+          this.commits[c.parents[0]]?.tree[path] !== baseTree[path] &&
+          baseTree[path] !== diff[path]
+        )
           return [
             err(`error: could not apply ${c.id}… ${c.msg}`),
-            L("sim", "(sim) this rebase would conflict — real git pauses for you to resolve each commit; this simulation rebases non-colliding work"),
+            L(
+              "sim",
+              "(sim) this rebase would conflict — real git pauses for you to resolve each commit; this simulation rebases non-colliding work",
+            ),
           ];
       const replayed = this.newCommit(c.msg, [tipId], { ...baseTree, ...diff });
       lines.push(out(`Applying: ${c.msg}`));
@@ -636,8 +753,15 @@ export class GitVM {
     const oldTree = this.commits[headId].tree;
     this.branches[branch] = tipId;
     this.checkoutTree(env.fs, this.commits[tipId].tree, oldTree);
-    lines.push(L("ok", `Successfully rebased and updated refs/heads/${branch}.`));
-    lines.push(L("sim", "(sim) note: the old commits still exist — rebase copies, it doesn't move. Never rebase commits others already pulled."));
+    lines.push(
+      L("ok", `Successfully rebased and updated refs/heads/${branch}.`),
+    );
+    lines.push(
+      L(
+        "sim",
+        "(sim) note: the old commits still exist — rebase copies, it doesn't move. Never rebase commits others already pulled.",
+      ),
+    );
     return lines;
   }
 
@@ -661,6 +785,7 @@ export class GitVM {
   }
 
   private cmdPush(args: string[]): OutLine[] {
+    if (args.includes("--tags")) return pushTags(this);
     if (!this.remote)
       return [
         err(

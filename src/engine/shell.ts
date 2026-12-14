@@ -6,7 +6,26 @@
 import type { GitVM } from "./gitvm";
 import type { HubVM } from "./hubvm";
 import type { CopilotVM } from "./copilotvm";
+import type { ActionsVM } from "./actionsvm";
+import type { EnterpriseVM } from "./entvm";
+import type { AgentVM } from "./agentvm";
+import { npmTest, todoReword, todoSquash } from "./gitvm-ext";
 import { nearest } from "./fuzzy";
+
+/** `gh` subcommand groups owned by the ActionsVM (the rest belong to HubVM) */
+const ACTIONS_GROUPS = new Set(["workflow", "run", "env", "release", "pages"]);
+/** `gh` subcommand groups owned by the EnterpriseVM */
+const ENT_GROUPS = new Set([
+  "api",
+  "org",
+  "webhook",
+  "audit",
+  "dormant",
+  "policy",
+  "seats",
+  "ent",
+  "app",
+]);
 
 export type OutKind = "out" | "err" | "ok" | "sim" | "hint" | "sys";
 export interface OutLine {
@@ -27,11 +46,72 @@ export interface ShellEnv {
   git?: GitVM;
   hub?: HubVM;
   copilot?: CopilotVM;
+  actions?: ActionsVM;
+  ent?: EnterpriseVM;
+  agent?: AgentVM;
 }
 
 export function createEnv(cwd = "~/project"): ShellEnv {
   return { fs: {}, cwd, history: [] };
 }
+
+/**
+ * The single source of command words. The did-you-mean layer suggests from
+ * SHELL_COMMANDS; the terminal's live-AI mode routes a first word to the shell
+ * only if KNOWN_COMMANDS has it — a dispatch word missing here is silently
+ * eaten as AI chat, so every new VM command MUST be registered.
+ */
+export const SHELL_COMMANDS = [
+  "git",
+  "gh",
+  "ls",
+  "cat",
+  "echo",
+  "touch",
+  "rm",
+  "pwd",
+  "help",
+  "hint",
+  "clear",
+  "prompt",
+  "context",
+  "instructions",
+  "npm",
+  "diagnose",
+  "reword",
+  "squash",
+  "accuse",
+  "sh",
+  "agent",
+  "mcp",
+  "hook",
+  "swarm",
+  "eval",
+  "tokens",
+  "plugin",
+  "gate",
+  "task",
+  "canvas",
+] as const;
+
+/** slash-commands and easter eggs — valid input, never suggested for typos */
+const EXTRA_COMMANDS = [
+  "/tests",
+  "/explain",
+  "/fix",
+  "vim",
+  "vi",
+  "emacs",
+  "nano",
+  "sl",
+  "sudo",
+  "xyzzy",
+] as const;
+
+export const KNOWN_COMMANDS: ReadonlySet<string> = new Set([
+  ...SHELL_COMMANDS,
+  ...EXTRA_COMMANDS,
+]);
 
 /** Tokenize respecting double and single quotes. */
 export function tokenize(raw: string): string[] {
@@ -57,8 +137,13 @@ export function tokenize(raw: string): string[] {
   return toks;
 }
 
-function lsLines(env: ShellEnv): OutLine[] {
-  const names = Object.keys(env.fs).sort();
+function lsLines(env: ShellEnv, prefix?: string): OutLine[] {
+  let names = Object.keys(env.fs).sort();
+  if (prefix) {
+    const dir = prefix.endsWith("/") ? prefix : prefix + "/";
+    names = names.filter((n) => n === prefix || n.startsWith(dir));
+    if (!names.length) return [err(`ls: ${prefix}: No such file or directory`)];
+  }
   if (!names.length) return [out("(empty directory)")];
   return [out(names.join("  "))];
 }
@@ -90,7 +175,7 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
 
   switch (cmd) {
     case "ls":
-      return lsLines(env);
+      return lsLines(env, rest[0]);
     case "pwd":
       return [out(env.cwd)];
     case "cat": {
@@ -132,8 +217,85 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
     case "gh":
       if (rest[0] === "copilot" && env.copilot)
         return env.copilot.run(rest.slice(1), env);
+      // Actions/Enterprise groups route to their VMs; the rest is HubVM turf
+      if (ACTIONS_GROUPS.has(rest[0]) && env.actions)
+        return env.actions.run(rest, env);
+      if (ENT_GROUPS.has(rest[0]) && env.ent) return env.ent.run(rest, env);
       if (!env.hub) return [err("gh: not available in this encounter")];
       return env.hub.run(rest, env);
+    case "npm": {
+      if (rest[0] !== "test")
+        return [
+          L(
+            "sim",
+            "(sim) only `npm test` matters in a fight — the rest is setup noise",
+          ),
+        ];
+      if (!env.git) return [err("npm: no project here")];
+      return npmTest(env.git, env);
+    }
+    case "diagnose":
+      if (!env.actions)
+        return [err("diagnose: not available in this encounter")];
+      return env.actions.diagnose(rest);
+    case "reword":
+      if (!env.git) return [err("reword: not available in this encounter")];
+      return todoReword(env.git, rest);
+    case "squash":
+      if (!env.git) return [err("squash: not available in this encounter")];
+      return todoSquash(env.git, rest);
+    case "accuse":
+      if (!env.ent) return [err("accuse: not available in this encounter")];
+      return env.ent.accuse(rest);
+    case "agent":
+      if (!env.agent) return [err("agent: not available in this encounter")];
+      return env.agent.agentCmd(rest, env);
+    case "mcp":
+      if (!env.agent) return [err("mcp: not available in this encounter")];
+      return env.agent.mcpCmd(rest, env);
+    case "hook":
+      if (!env.agent) return [err("hook: not available in this encounter")];
+      return env.agent.hookCmd(rest, env);
+    case "swarm":
+      if (!env.agent) return [err("swarm: not available in this encounter")];
+      return env.agent.swarmCmd(rest, env);
+    case "eval":
+      if (!env.agent) return [err("eval: not available in this encounter")];
+      return env.agent.evalCmd(rest, env);
+    case "tokens":
+      if (!env.agent) return [err("tokens: not available in this encounter")];
+      return env.agent.tokensCmd(rest, env);
+    case "plugin":
+      if (!env.agent) return [err("plugin: not available in this encounter")];
+      return env.agent.pluginCmd(rest, env);
+    case "gate":
+      if (!env.agent) return [err("gate: not available in this encounter")];
+      return env.agent.gateCmd(rest, env);
+    case "task":
+      if (!env.agent) return [err("task: not available in this encounter")];
+      return env.agent.taskCmd(rest, env);
+    case "canvas":
+      if (!env.agent) return [err("canvas: not available in this encounter")];
+      return env.agent.canvasCmd(rest, env);
+    case "sh": {
+      // run a script file: each non-comment line goes back through the shell
+      const file = rest[0];
+      if (!file) return [err("usage: sh <script-file>")];
+      const content = env.fs[file];
+      if (content === undefined) return [err(`sh: ${file}: No such file`)];
+      const lines: OutLine[] = [L("sim", `(sim) running ${file} —`)];
+      for (const line of content.split("\n")) {
+        const t = line.trim();
+        if (!t || t.startsWith("#")) continue;
+        if (t.startsWith("sh ")) {
+          lines.push(err("sh: no nested scripts in this simulation"));
+          continue;
+        }
+        lines.push(out(`  $ ${t}`));
+        lines.push(...runShell(env, t));
+      }
+      return lines;
+    }
     case "prompt":
     case "context":
     case "instructions":
@@ -145,23 +307,7 @@ export function runShell(env: ShellEnv, raw: string): OutLine[] {
     default: {
       // typos are met with a suggestion, not a punishment — the enemy never
       // profits from a misspelling (hint lines don't feed the error streak)
-      const known = [
-        "git",
-        "gh",
-        "ls",
-        "cat",
-        "echo",
-        "touch",
-        "rm",
-        "pwd",
-        "help",
-        "hint",
-        "clear",
-        "prompt",
-        "context",
-        "instructions",
-      ];
-      const guess = nearest(cmd, known);
+      const guess = nearest(cmd, [...SHELL_COMMANDS]);
       if (guess)
         return [
           L("hint", `'${cmd}' isn't a command — did you mean '${guess}'?`),

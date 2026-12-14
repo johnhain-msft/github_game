@@ -28,11 +28,14 @@ import {
 } from "../engine/progress";
 import { parseLevel } from "../engine/tilemap";
 import { IDLE_INPUT, type InputSample, type StepEvent } from "../engine/types";
-import { cosmeticById, rewardsForLevel } from "../game/rewards";
+import { cosmeticById, decorById, rewardsForLevel } from "../game/rewards";
+import { MODULES } from "../engine/agents";
+import { unlockModule } from "../engine/progress";
 import { loadSave, persistSave, wipeSave } from "../game/state";
 import {
-  ACTIONS_LOCKED,
-  ENDING,
+  ACT_INTROS,
+  ENDINGS,
+  ENDING_TITLES,
   HOW_TO_PLAY,
   INTRO,
   WORLD_CLEAR,
@@ -42,7 +45,9 @@ import { npcDialogue, streetNotice } from "../game/npcs";
 import {
   ALL_ENCOUNTERS,
   ALL_LEVELS,
+  COMING_SOON,
   WORLDS,
+  actComplete,
   validateContent,
   worldOf,
 } from "../game/worlds/registry";
@@ -140,10 +145,13 @@ export class App {
       this.hud.setAi(st.live, st.model);
       this.modals.aiTick(st);
       if (aiKnown && st.live !== aiWasLive) {
+        const aiNames = WORLDS.filter((w) => w.aiGraded)
+          .map((w) => w.name)
+          .join(" & ");
         this.toast(
           st.live
-            ? `⚡ Copilot link LIVE (${st.model}) — the Commons just unsealed`
-            : "Copilot link lost — the Commons mists over",
+            ? `⚡ Copilot link LIVE (${st.model}) — ${aiNames} just unsealed`
+            : `Copilot link lost — ${aiNames} mists over`,
         );
       }
       aiKnown = true;
@@ -218,6 +226,31 @@ export class App {
       if (door)
         parsed.spawn = { x: door.tx * 16 + 8, y: (door.ty + 1) * 16 + 8 };
     }
+    // a deployed agent card with an unlocked module walks in with you
+    const deployed = this.save.agents.find(
+      (a) => a.id === this.save.companion.agentId,
+    );
+    const companion =
+      deployed &&
+      !data.noCompanion &&
+      deployed.module &&
+      this.save.modulesUnlocked.includes(deployed.module)
+        ? {
+            name: deployed.name,
+            module: deployed.module,
+            palette:
+              deployed.palette ??
+              [...deployed.id].reduce((h, ch) => h + ch.charCodeAt(0), 0) % 4,
+          }
+        : undefined;
+    // the tidy module dusts whatever decor is placed in the bedroom
+    const tidySpots =
+      id === "home"
+        ? this.save.decor.placed
+            .map((d) => decorById(d))
+            .filter((d): d is NonNullable<typeof d> => !!d)
+            .map((d) => ({ x: d.at.tx * 16 + 8, y: d.at.ty * 16 + 8 }))
+        : [];
     this.sim = createSim(
       parsed,
       this.save.clearedGates[id] ?? [],
@@ -226,6 +259,8 @@ export class App {
         speedMul: hasPower(this.save, "dash") ? 1.15 : 1,
         magnet: hasPower(this.save, "magnet"),
         takenCoins: this.save.coinsTaken[id] ?? [],
+        companion,
+        tidySpots,
       },
     );
     this.refreshMarkers();
@@ -270,6 +305,8 @@ export class App {
     this.markers = this.sim
       ? questMarkers(this.save, this.levelId, this.sim.level.entities)
       : new Set();
+    // the scout module runs ahead to whatever the quest currently points at
+    if (this.sim) this.sim.scoutTargets = this.markers;
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
@@ -388,6 +425,31 @@ export class App {
         audio.sfx("coin");
         this.float("+◉", ev.at.x, ev.at.y);
         break;
+      case "companionCoin":
+        // the agent did the legwork: coin value, no XP — practice stays yours
+        this.save.coins++;
+        (this.save.coinsTaken[this.levelId] ??= []).push(ev.index);
+        this.persist();
+        audio.sfx("coin");
+        this.float("+◉", ev.at.x, ev.at.y);
+        break;
+      case "companionPing":
+        audio.sfx("objective");
+        this.float("!", ev.at.x, ev.at.y);
+        break;
+      case "companionGreet": {
+        const who = ev.npc.replace(/[^a-z]/gi, "").toUpperCase() || "FRIEND";
+        this.toast(`🤖 beep. hello, ${who}.`);
+        break;
+      }
+      case "companionAlert":
+        audio.sfx("sign");
+        this.toast("🤖 ⚠ patrol bot ahead — steer wide");
+        break;
+      case "companionTidy":
+        audio.sfx("checkpoint");
+        this.float("✦", ev.at.x, ev.at.y);
+        break;
       case "checkpoint":
         audio.sfx("checkpoint");
         this.toast("checkpoint ✓");
@@ -456,13 +518,20 @@ export class App {
   }
 
   routeDoor(target: string, locked?: boolean): void {
-    if (locked || target === "actions") {
-      this.modals.dialogue("🔒 ACTIONS FOUNDRY", ACTIONS_LOCKED);
+    const soon = COMING_SOON.find((c) => c.id === target);
+    if (locked || soon) {
+      this.modals.dialogue(
+        `🔒 ${(soon?.name ?? "SEALED DOOR").toUpperCase()}`,
+        soon?.story ?? ["The door is sealed tight. Maybe someday."],
+      );
       return;
     }
     if (target === "home" || target === "street") {
+      // hub interiors spawn you back at their own street door
       const from =
-        this.levelId === "home" ? "home" : ALL_LEVELS[this.levelId]?.world;
+        this.levelId === "home" || this.levelId === "forge"
+          ? this.levelId
+          : ALL_LEVELS[this.levelId]?.world;
       this.enterLevel(target, target === "street" ? from : undefined);
       return;
     }
@@ -474,17 +543,48 @@ export class App {
       this.modals.bench(this.save, () => this.persist());
       return;
     }
+    if (target === "forge") {
+      this.enterLevel("forge");
+      return;
+    }
+    if (target === "agentforge") {
+      this.modals.agentForge(this.save, () => this.persist());
+      return;
+    }
     const world = worldOf(target);
     if (!world) return;
-    if (target === "commons") {
+    this.save.flags[`q_${world.id}_door`] = true;
+    // a new act opens with its own title card, once — but only after the
+    // previous act's ending has actually played (early explorers just explore)
+    const act = world.act ?? 1;
+    const prevActEnded =
+      act <= 1 ||
+      !!this.save.flags[`ended_act${act - 1}`] ||
+      (act === 2 && !!this.save.flags.ended);
+    if (
+      act > 1 &&
+      prevActEnded &&
+      ACT_INTROS[act] &&
+      !this.save.flags[`act_intro_${act}`]
+    ) {
+      this.save.flags[`act_intro_${act}`] = true;
+      this.persist();
+      this.modals.dialogue(
+        act === 2 ? "⚙ ACT II — THE JOB" : "♆ ACT III — THE CITADEL",
+        ACT_INTROS[act],
+        () => this.routeDoor(target),
+      );
+      return;
+    }
+    if (world.aiGraded) {
       const ai = aiStatus();
       if (!ai.live) {
         this.modals.dialogue(
-          "🌫 THE COMMONS IS MIST-SEALED",
+          `🌫 ${world.name.toUpperCase()} IS MIST-SEALED`,
           [
             "Drifting mist seals the gate. A brass plaque reads:",
-            '"THE COMMONS RUNS ON A LIVE COPILOT. BRING ONE."',
-            "The other districts work fully offline. The mist is patient.",
+            `"${world.name.toUpperCase()} RUNS ON A LIVE COPILOT. BRING ONE."`,
+            "The offline districts work without one. The mist is patient.",
           ],
           () => this.modals.aiSetup(aiStatus()),
         );
@@ -518,10 +618,32 @@ export class App {
     if (this.terminal.isOpen || this.modals.isOpen) return;
     const def = ALL_ENCOUNTERS[encounterId];
     if (!def || !this.sim) return;
+    // some lessons need preparation (e.g. an authored agent card) before entry
+    const gate = def.requires?.({ roster: this.save.agents });
+    if (gate) {
+      retreatFromGate(this.sim, entityIndex);
+      this.keys.clear();
+      this.modals.dialogue("⛔ NOT YET", [gate]);
+      return;
+    }
     this.keys.clear(); // drop held movement — walking in mustn't mean walking back in
-    this.terminal.open(def, maxHearts(this.save), this.save, (result) => {
-      this.encounterDone(result.won, result.state, entityIndex);
-    });
+    this.terminal.open(
+      def,
+      maxHearts(this.save),
+      this.save,
+      (result) => {
+        this.encounterDone(result.won, result.state, entityIndex);
+      },
+      (st, onEdited) => {
+        // mid-fight card editing: the roster IS the puzzle in roster lessons
+        this.modals.agentForge(this.save, () => {
+          this.persist();
+          st.vms.agent.roster = this.save.agents;
+          st.vms.agent.installRoster(st.vms.env);
+          onEdited();
+        });
+      },
+    );
   }
 
   private encounterDone(
@@ -544,6 +666,18 @@ export class App {
       this.toast(
         'the Recruiter wires you 10 coins — "for coffee. or courage."',
       );
+    }
+    // curriculum rewards: some lessons teach your agents new tricks
+    if (
+      st.def.grants?.module &&
+      unlockModule(this.save, st.def.grants.module)
+    ) {
+      audio.sfx("unlock");
+      const m = MODULES[st.def.grants.module];
+      this.modals.dialogue("🤖 MODULE UNLOCKED", [
+        `Your agents learned ${m.name.toUpperCase()} — ${m.desc}.`,
+        "Equip it on a card at the Agent Forge, then DEPLOY the agent to town.",
+      ]);
     }
     const before = levelForXp(this.save.xp);
     this.save.xp += st.xpEarned;
@@ -615,6 +749,7 @@ export class App {
         );
       }
     const world = worldOf(data.world);
+    const act = world?.act ?? 1;
     let endingNext = false;
     if (
       world &&
@@ -623,8 +758,7 @@ export class App {
     ) {
       this.save.flags[`clear_${world.id}`] = true;
       extra.push(...(WORLD_CLEAR[world.id] ?? []));
-      if (WORLDS.every((w) => w.levels.every((l) => this.save.trophies[l])))
-        endingNext = true;
+      if (actComplete(this.save.trophies, act)) endingNext = true;
     }
     this.persist();
     this.modals.trophyAward(
@@ -633,11 +767,15 @@ export class App {
         : t,
       extra,
       () => {
-        if (endingNext && !this.save.flags.ended) {
-          this.save.flags.ended = true;
+        const endedFlag = `ended_act${act}`;
+        if (endingNext && !this.save.flags[endedFlag] && ENDINGS[act]) {
+          this.save.flags[endedFlag] = true;
+          if (act === 1) this.save.flags.ended = true; // legacy alias, pre-v4 saves
           this.persist();
-          this.modals.dialogue("★ MOVE-OUT DAY ★", ENDING, () =>
-            this.enterLevel("street", data.world),
+          this.modals.dialogue(
+            ENDING_TITLES[act] ?? "★ THE END ★",
+            ENDINGS[act],
+            () => this.enterLevel("street", data.world),
           );
         } else {
           this.enterLevel("street", data.world);

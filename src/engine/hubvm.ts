@@ -7,6 +7,14 @@
 
 import { L, type OutLine, type ShellEnv, err, out } from "./shell";
 import { nearest } from "./fuzzy";
+import {
+  codeownerGate,
+  issueComment,
+  prDiff,
+  prSuggest,
+  rulesetCmd,
+  type Ruleset,
+} from "./hubvm-ext";
 
 export type Role = "read" | "triage" | "write" | "maintain" | "admin";
 
@@ -19,6 +27,11 @@ export interface HubPR {
   approvals: string[];
   merged: boolean;
   closed: boolean;
+  /** changed paths (seeded) — drives the CODEOWNERS gate */
+  files?: string[];
+  /** numbered diff lines (seeded) — the review minigame's battlefield */
+  diff?: string[];
+  suggestions?: Array<{ line: number; body: string }>;
 }
 
 export interface HubIssue {
@@ -26,6 +39,7 @@ export interface HubIssue {
   title: string;
   closed: boolean;
   author: string;
+  comments?: string[];
 }
 
 export interface HubRepo {
@@ -34,11 +48,15 @@ export interface HubRepo {
   collaborators: Record<string, Role>;
   defaultBranch: string;
   protection: { requiredReviews: number; blockForcePush: boolean } | null;
+  rulesets: Ruleset[];
   issues: HubIssue[];
   prs: HubPR[];
   secretScanning: boolean;
+  pushProtection: boolean;
   dependabot: boolean;
   seq: number;
+  /** template repo this one was generated from, if any */
+  templateOf?: string;
 }
 
 export class HubVM {
@@ -56,9 +74,11 @@ export class HubVM {
       collaborators: { [this.user]: "admin" },
       defaultBranch: "main",
       protection: null,
+      rulesets: [],
       issues: [],
       prs: [],
       secretScanning: false,
+      pushProtection: false,
       dependabot: false,
       seq: 0,
     };
@@ -90,7 +110,7 @@ export class HubVM {
     return i !== -1 ? args[i + 1] : undefined;
   }
 
-  run(rawArgs: string[], _env: ShellEnv): OutLine[] {
+  run(rawArgs: string[], env: ShellEnv): OutLine[] {
     // forgiving flag aliases: the real gh spellings work too
     const args = rawArgs.map((a) => {
       if (a === "--permission") return "--role";
@@ -107,21 +127,38 @@ export class HubVM {
         return this.teamCmd(action, args.slice(2));
       case "protect":
         return this.protectCmd(args.slice(1));
+      case "ruleset": {
+        const r = this.repoArg(args.slice(2));
+        if (Array.isArray(r)) return r;
+        return rulesetCmd(this, r, action, args.slice(2));
+      }
       case "issue":
-        return this.issueCmd(action, args.slice(2));
+        return this.issueCmd(action, args.slice(2), env);
       case "pr":
-        return this.prCmd(action, args.slice(2));
+        return this.prCmd(action, args.slice(2), env);
       case "security":
         return this.securityCmd(action, args.slice(2));
       case "auth":
         return [out("✓ Logged in to github.local account dev (sim)")];
       default: {
-        const groups = ["repo", "collab", "team", "protect", "issue", "pr", "security", "auth", "copilot"];
+        const groups = [
+          "repo",
+          "collab",
+          "team",
+          "protect",
+          "ruleset",
+          "issue",
+          "pr",
+          "security",
+          "auth",
+          "copilot",
+        ];
         const guess = group ? nearest(group, groups) : null;
-        if (guess) return [L("hint", `gh: '${group}' — did you mean 'gh ${guess}'?`)];
+        if (guess)
+          return [L("hint", `gh: '${group}' — did you mean 'gh ${guess}'?`)];
         return [
           err(
-            `gh: unknown command '${group ?? ""}' — this simulation covers repo, collab, team, protect, issue, pr, security`,
+            `gh: unknown command '${group ?? ""}' — this simulation covers repo, collab, team, protect, ruleset, issue, pr, security`,
           ),
         ];
       }
@@ -133,7 +170,11 @@ export class HubVM {
       case "create": {
         const name = args[0];
         if (!name)
-          return [err("usage: gh repo create <name> --private|--public")];
+          return [
+            err(
+              "usage: gh repo create <name> --private|--public [--template <src>]",
+            ),
+          ];
         if (this.repos[name])
           return [err(`Name already exists on this account: ${name}`)];
         const vis = args.includes("--public")
@@ -147,7 +188,21 @@ export class HubVM {
               "flag required: --private or --public — decide who can see it before it exists",
             ),
           ];
-        this.mkRepo(name, vis);
+        const template = this.flagVal(args, "--template");
+        const repo = this.mkRepo(name, vis);
+        if (template) {
+          repo.templateOf = template;
+          return [
+            L(
+              "ok",
+              `✓ Created repository ${this.user}/${name} from template ${template} (${vis})`,
+            ),
+            L(
+              "sim",
+              "(sim) template repos stamp out the starter files, CODEOWNERS, workflows — standards travel with the template",
+            ),
+          ];
+        }
         return [
           L(
             "ok",
@@ -331,10 +386,12 @@ export class HubVM {
     ];
   }
 
-  private issueCmd(action: string, args: string[]): OutLine[] {
+  private issueCmd(action: string, args: string[], env: ShellEnv): OutLine[] {
     const r = this.repoArg(args);
     if (Array.isArray(r)) return r;
     switch (action) {
+      case "comment":
+        return issueComment(r, args, env);
       case "create": {
         const title = this.flagVal(args, "--title");
         if (!title)
@@ -357,14 +414,18 @@ export class HubVM {
         return [L("ok", `✓ Closed issue #${n}`)];
       }
       default:
-        return [err("gh issue: create | list | close")];
+        return [err("gh issue: create | list | close | comment")];
     }
   }
 
-  private prCmd(action: string, args: string[]): OutLine[] {
+  private prCmd(action: string, args: string[], env: ShellEnv): OutLine[] {
     const r = this.repoArg(args);
     if (Array.isArray(r)) return r;
     switch (action) {
+      case "diff":
+        return prDiff(r, args);
+      case "suggest":
+        return prSuggest(r, args);
       case "create": {
         const title = this.flagVal(args, "--title");
         const head = this.flagVal(args, "--head");
@@ -437,6 +498,8 @@ export class HubVM {
               "   Get a review first: gh pr review <n> --approve --as <teammate>",
             ),
           ];
+        const ownerBlock = codeownerGate(env, r, p);
+        if (ownerBlock) return ownerBlock;
         p.merged = true;
         return [L("ok", `✓ Merged pull request #${n} (${p.head} → ${p.base})`)];
       }
@@ -471,8 +534,29 @@ export class HubVM {
             ),
           ];
         }
+        if (feature === "push-protection") {
+          if (!r.secretScanning)
+            return [
+              err(
+                "push protection rides on secret scanning — enable secret-scanning first",
+              ),
+            ];
+          r.pushProtection = true;
+          return [
+            L(
+              "ok",
+              `✓ Push protection enabled on ${this.user}/${r.name} — pushes carrying secrets BOUNCE before they land`,
+            ),
+            L(
+              "sim",
+              "(sim) scanning finds leaks after the fact; push protection stops them at the door. You want both",
+            ),
+          ];
+        }
         return [
-          err("usage: gh security enable secret-scanning|dependabot -R <repo>"),
+          err(
+            "usage: gh security enable secret-scanning|push-protection|dependabot -R <repo>",
+          ),
         ];
       }
       case "audit":

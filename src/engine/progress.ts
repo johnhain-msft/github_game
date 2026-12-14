@@ -1,8 +1,15 @@
 /**
  * Progression: XP/levels/powers, per-command mastery, the crafting ladder
- * (command → skill → Skill Forge → agents), per-world GUI unlocks, trophies.
- * Pure data + functions; storage lives in the game layer.
+ * (command → skill → Skill Forge → agent cards), per-world GUI unlocks,
+ * trophies. Pure data + functions; storage lives in the game layer.
  */
+
+import {
+  slug,
+  type ModuleId,
+  type PlayerAgent,
+  type PlayerSkillCard,
+} from "./agents";
 
 export interface CraftedSkill {
   name: string;
@@ -48,7 +55,12 @@ export interface SaveData {
   mastery: Record<string, number>;
   skills: CraftedSkill[];
   macros: Macro[];
-  agentHires: string[];
+  /** authored agent cards — the Forge's output (replaced agentHires in v5) */
+  agents: PlayerAgent[];
+  skillCards: PlayerSkillCard[];
+  /** which agent (if any) walks the town as your companion */
+  companion: { agentId: string | null };
+  modulesUnlocked: ModuleId[];
   guiUnlocked: string[];
   trophies: Record<string, TrophyData>;
   /** levelId -> cleared encounter entity indexes (gates stay open on re-entry) */
@@ -60,7 +72,7 @@ export interface SaveData {
   seenIntro: boolean;
 }
 
-export const SAVE_V = 3;
+export const SAVE_V = 5;
 
 export function newSave(): SaveData {
   return {
@@ -74,7 +86,10 @@ export function newSave(): SaveData {
     mastery: {},
     skills: [],
     macros: [],
-    agentHires: [],
+    agents: [],
+    skillCards: [],
+    companion: { agentId: null },
+    modulesUnlocked: [],
     guiUnlocked: [],
     trophies: {},
     clearedGates: {},
@@ -96,6 +111,27 @@ export function migrateSave(raw: unknown): SaveData {
   s.avatar = { ...base.avatar, ...r.avatar };
   s.cosmetics = { ...base.cosmetics, ...r.cosmetics };
   s.decor = { ...base.decor, ...r.decor };
+  // v3 -> v4: endings became per-act; the old single flag means Act I ended
+  s.flags = { ...r.flags };
+  if (s.flags.ended && !s.flags.ended_act1) s.flags.ended_act1 = true;
+  // v4 -> v5: hired agents became authored agent cards (same combat behavior)
+  const hires = (raw as { agentHires?: string[] }).agentHires ?? [];
+  if (!Array.isArray(r.agents) || !r.agents.length) {
+    s.agents = hires.map((n) => ({
+      id: slug(n),
+      name: n,
+      description: `Runs the "${n}" macro at the start of every fight.`,
+      instructions: "",
+      tools: [n],
+      triggers: ["fight-start" as const],
+      module: null,
+      fromMacro: n,
+      createdISO: "",
+    }));
+  }
+  s.skillCards = Array.isArray(r.skillCards) ? r.skillCards : [];
+  s.companion = { ...base.companion, ...r.companion };
+  s.modulesUnlocked = Array.isArray(r.modulesUnlocked) ? r.modulesUnlocked : [];
   s.v = SAVE_V;
   return s;
 }
@@ -140,7 +176,10 @@ export function togglePlaced(save: SaveData, id: string): void {
 
 // ---------- XP / levels / powers ----------
 
-const LEVEL_XP = [0, 100, 250, 450, 700, 1000, 1400, 1900, 2500];
+const LEVEL_XP = [
+  0, 100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200, 4000, 4900, 5900, 7000,
+  8200, 9500, 10900, 12400, 14000, 15700,
+];
 
 export function levelForXp(xp: number): number {
   let lvl = 1;
@@ -193,6 +232,30 @@ export const POWERS: Power[] = [
     name: "Rubber Duck",
     desc: "the first hint of each fight is on the duck (doesn't count)",
   },
+  {
+    level: 7,
+    id: "heart5",
+    name: "Production Nerves",
+    desc: "+1 heart (5 total)",
+  },
+  {
+    level: 9,
+    id: "haggler",
+    name: "Regular Customer",
+    desc: "Roy knocks 20% off everything at the stand",
+  },
+  {
+    level: 12,
+    id: "agentdock",
+    name: "Companion Bay",
+    desc: "a companion bay hums to life at the Skill Bench (its occupant arrives with the Agent Forge)",
+  },
+  {
+    level: 15,
+    id: "duck2",
+    name: "Duck Deux",
+    desc: "a second rubber duck — two free hints per fight don't count",
+  },
 ];
 
 export function powersFor(xp: number): Power[] {
@@ -208,6 +271,7 @@ export function maxHearts(save: SaveData): number {
   let h = 2;
   if (hasPower(save, "heart3")) h++;
   if (hasPower(save, "heart4")) h++;
+  if (hasPower(save, "heart5")) h++;
   return h;
 }
 
@@ -259,6 +323,50 @@ export function forgeMacro(
 
 export function agentsUnlocked(save: SaveData): boolean {
   return save.macros.length >= MACROS_TO_AGENTS;
+}
+
+// ---------- agent cards (the Forge) ----------
+
+export const MAX_AGENTS = 6;
+
+/** author a new agent card; null when the Forge is locked, full, or the id taken */
+export function createAgent(
+  save: SaveData,
+  card: Omit<PlayerAgent, "id">,
+): PlayerAgent | null {
+  if (!agentsUnlocked(save)) return null;
+  if (save.agents.length >= MAX_AGENTS) return null;
+  const id = slug(card.name);
+  if (save.agents.some((a) => a.id === id)) return null;
+  const agent: PlayerAgent = { ...card, id };
+  save.agents.push(agent);
+  // your first card wakes the companion bay: follow + fetch come free
+  for (const m of ["follow", "fetch"] as const)
+    if (!save.modulesUnlocked.includes(m)) save.modulesUnlocked.push(m);
+  return agent;
+}
+
+export function deleteAgent(save: SaveData, id: string): void {
+  save.agents = save.agents.filter((a) => a.id !== id);
+  if (save.companion.agentId === id) save.companion.agentId = null;
+}
+
+/** deploy an agent to town (null = recall). Needs an equipped, unlocked module. */
+export function deployCompanion(save: SaveData, id: string | null): boolean {
+  if (id === null) {
+    save.companion.agentId = null;
+    return true;
+  }
+  const a = save.agents.find((x) => x.id === id);
+  if (!a?.module || !save.modulesUnlocked.includes(a.module)) return false;
+  save.companion.agentId = id;
+  return true;
+}
+
+export function unlockModule(save: SaveData, id: ModuleId): boolean {
+  if (save.modulesUnlocked.includes(id)) return false;
+  save.modulesUnlocked.push(id);
+  return true;
 }
 
 /** GUI unlock: a world's panel opens once its core commands are each mastered once. */

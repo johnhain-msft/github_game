@@ -165,7 +165,7 @@ describe("reward catalogs", () => {
   it("sources are well-formed and shop items have prices", () => {
     for (const c of [...COSMETICS, ...DECOR]) {
       expect(
-        /^(level:[a-z]\d|shop:\d+)$/.test(c.source),
+        /^(level:[a-z]+\d+|shop:\d+)$/.test(c.source),
         `${c.id}: bad source ${c.source}`,
       ).toBe(true);
       if (c.source.startsWith("shop:"))

@@ -9,16 +9,20 @@
 
 import type { SaveData } from "../engine/progress";
 import { MOM_NOTE, RECRUITER_BRIEF, RECRUITER_OPEN } from "./quests";
+import { actWorlds } from "./worlds/registry";
 
 export interface NpcPages {
   title: string;
   pages: string[];
 }
 
-export function worldsCleared(save: SaveData): number {
-  return ["versionia", "octotower", "commons"].filter(
-    (w) => save.flags[`clear_${w}`],
-  ).length;
+export function worldsCleared(save: SaveData, act = 1): number {
+  return actWorlds(act).filter((w) => save.flags[`clear_${w.id}`]).length;
+}
+
+/** did the given act's ending fire? (old saves carry `ended` for act 1) */
+export function actEnded(save: SaveData, act: number): boolean {
+  return !!save.flags[`ended_act${act}`] || (act === 1 && !!save.flags.ended);
 }
 
 const MOM_TROPHY: string[] = [
@@ -46,7 +50,7 @@ const MOM_ENDED: string[] = [
 ];
 
 function momPages(save: SaveData): string[] {
-  if (save.flags.ended) return MOM_ENDED;
+  if (actEnded(save, 1)) return MOM_ENDED;
   const letters = worldsCleared(save);
   if (letters >= 2) return MOM_TWO_LETTERS;
   if (letters === 1) return MOM_ONE_LETTER;
@@ -55,7 +59,7 @@ function momPages(save: SaveData): string[] {
 }
 
 function monaPages(save: SaveData): string[] {
-  if (save.flags.ended)
+  if (actEnded(save, 1))
     return [
       'MONA: "First round at the co-op cafeteria is on me, teammate. Bring your transcripts — I want the MergeWraith story from the TOP."',
     ];
@@ -77,7 +81,7 @@ function monaPages(save: SaveData): string[] {
 }
 
 function dexPages(save: SaveData): string[] {
-  if (save.flags.ended)
+  if (actEnded(save, 1))
     return [
       'DEX: "I read your trophy transcripts. All of them. Twice."',
       '"…Teach me? Not the commands — I can read a manual. The part where you cared enough to check. That part."',
@@ -114,7 +118,7 @@ function royPages(save: SaveData): string[] {
 function recruiterPages(save: SaveData): string[] {
   if (!save.flags.q_drone) return RECRUITER_BRIEF;
   if (Object.keys(save.trophies).length === 0) return RECRUITER_OPEN;
-  if (save.flags.ended)
+  if (actEnded(save, 1))
     return [
       'RECRUITER BOT: "Ink\'s dry. Start Monday."',
       "\"I'd say 'don't make me regret this', but you already made the whole street proud.\"",
@@ -137,7 +141,7 @@ function recruiterPages(save: SaveData): string[] {
 }
 
 function archivistPages(save: SaveData): string[] {
-  if (save.flags.ended)
+  if (actEnded(save, 1))
     return [
       'THE ARCHIVIST: "I catalogued your reference letters under H, for Hired. Also under J, for Judgment. Cross-indexed, naturally."',
     ];
@@ -154,9 +158,15 @@ function archivistPages(save: SaveData): string[] {
 }
 
 function pipPages(save: SaveData): string[] {
-  if (save.flags.ended)
+  if (save.flags.clear_spire)
+    return [
+      'PIP (org admin, badge RIGHT side up): "I run People Ops now. Me! I audit ACCESS for a living and I sleep like a LOG."',
+      "\"My first policy memo quoted your dormant-user sweep. 'People first, cleanup second.' Framed it.\"",
+    ];
+  if (actEnded(save, 1))
     return [
       "PIP: \"They're hiring my whole intern class back! With ROLES. Correctly SIZED roles. I'm going to cry into my parking pass.\"",
+      '"Also—promoted! Junior org admin, up in the Spire. Come visit? Bring judgment. And snacks."',
     ];
   if (save.flags.clear_octotower)
     return [
@@ -169,7 +179,7 @@ function pipPages(save: SaveData): string[] {
 }
 
 function gardenerPages(save: SaveData): string[] {
-  if (save.flags.ended)
+  if (actEnded(save, 1))
     return [
       'THE GARDENER: "I pressed your best prompt and framed it. It hangs in the potting shed, next to the first tomato."',
     ];
@@ -183,59 +193,164 @@ function gardenerPages(save: SaveData): string[] {
   ];
 }
 
+/**
+ * The cast registry: npc id -> staged dialogue. New districts contribute cast
+ * members by spreading their own record into CAST below — no switch to extend.
+ */
+const CORE_CAST: Record<string, (save: SaveData) => NpcPages> = {
+  momnote: (s) => ({ title: "MOM'S NOTE", pages: momPages(s) }),
+  mona: (s) => ({ title: "MONA — EX-ARCHIVE LEAD", pages: monaPages(s) }),
+  dex: (s) => ({ title: "DEX — NULLWARE LICENSEE", pages: dexPages(s) }),
+  roy: (s) => ({ title: "ROY'S STAND", pages: royPages(s) }),
+  recruiter: (s) => ({ title: "RECRUITER BOT", pages: recruiterPages(s) }),
+  archivist: (s) => ({ title: "THE ARCHIVIST", pages: archivistPages(s) }),
+  pip: (s) => ({ title: "PIP — THE INTERN", pages: pipPages(s) }),
+  gardener: (s) => ({ title: "THE PROMPT GARDENER", pages: gardenerPages(s) }),
+};
+
+// ── the Foundry's cast (Act II) ──
+
+function salPages(save: SaveData): string[] {
+  if (save.flags.clear_foundry)
+    return [
+      'SAL THE SHIPWRIGHT: "A week ago this floor shipped mystery crates into the fog. Now? Labels. Notes. GATES."',
+      "\"I put your v1.0 tag on the wall, kid. First label this line's worn since the Syndicate took it. Won't be the last.\"",
+    ];
+  if (actEnded(save, 1))
+    return [
+      'SAL THE SHIPWRIGHT (grease to the elbows): "New hire? HA! The Cooperative finally sent somebody."',
+      "\"Forty years I shipped from this floor. Then the Syndicate 'optimized' it. Now nothing ships — it just… accumulates.\"",
+      '"The crates have no labels. The pipeline\'s been red since spring. Nobody reads the logs. FIX IT, foreman."',
+    ];
+  return [
+    'SAL THE SHIPWRIGHT eyes your empty badge: "Foundry floor\'s no place for rookies. Get your letters first."',
+    '"…but between us? The day you walk in here with a job, there\'s forty years of shipping craft waiting to be taught."',
+  ];
+}
+
+const FOUNDRY_CAST: Record<string, (save: SaveData) => NpcPages> = {
+  shipwright: (s) => ({ title: "SAL — THE SHIPWRIGHT", pages: salPages(s) }),
+};
+
+// ── the Spire's cast (Act II) ──
+
+function auditorPages(save: SaveData): string[] {
+  if (save.flags.clear_spire)
+    return [
+      'THE AUDITOR closes a ledger with a sound like a held breath releasing: "Balanced."',
+      '"Forty years I\'ve audited this tower. First time the log, the ledger and the roster all tell ONE story. Yours."',
+    ];
+  return [
+    'THE AUDITOR (a bot in a visor older than the building): "I don\'t catch villains. I catch DISCREPANCIES."',
+    '"A seat billed but silent. An admin nobody granted. A rule nobody can list. Find the discrepancy, find everything."',
+  ];
+}
+
+const SPIRE_CAST: Record<string, (save: SaveData) => NpcPages> = {
+  auditor: (s) => ({ title: "THE AUDITOR", pages: auditorPages(s) }),
+};
+
+// ── the Academy's cast (Act III) ──
+
+function deanPages(save: SaveData): string[] {
+  if (save.flags.clear_citadel)
+    return [
+      'THE DEAN: "The Citadel calls itself a CAMPUS now. The Orchestrator audits its own agents against your rubric."',
+      "\"We teach your card at orientation: one job, plain words, a human in the loop. The students think it's ancient wisdom. It's YOU.\"",
+    ];
+  if (save.flags.clear_academy)
+    return [
+      'THE DEAN: "Graduated. Fully. The faculty hasn\'t agreed on anything that fast in forty years."',
+      "\"The Citadel is next, isn't it? Take your roster. Take your judgment. Rehabilitate, don't destroy.\"",
+    ];
+  return [
+    'THE DEAN (a bot in academic robes patched with punch cards): "The Commons taught you to TALK to the machine."',
+    '"Here you learn to BUILD with it: instructions, skills, agents, tools, memory. Files, all of it. Teachable, all of it."',
+  ];
+}
+
+const ACADEMY_CAST: Record<string, (save: SaveData) => NpcPages> = {
+  dean: (s) => ({ title: "THE DEAN", pages: deanPages(s) }),
+};
+
+export const CAST: Record<string, (save: SaveData) => NpcPages> = {
+  ...CORE_CAST,
+  ...FOUNDRY_CAST,
+  ...SPIRE_CAST,
+  ...ACADEMY_CAST,
+};
+
 /** staged dialogue for a named NPC, or null for one-off generic signs-with-legs */
 export function npcDialogue(npc: string, save: SaveData): NpcPages | null {
-  switch (npc) {
-    case "momnote":
-      return { title: "MOM'S NOTE", pages: momPages(save) };
-    case "mona":
-      return { title: "MONA — EX-ARCHIVE LEAD", pages: monaPages(save) };
-    case "dex":
-      return { title: "DEX — NULLWARE LICENSEE", pages: dexPages(save) };
-    case "roy":
-      return { title: "ROY'S STAND", pages: royPages(save) };
-    case "recruiter":
-      return { title: "RECRUITER BOT", pages: recruiterPages(save) };
-    case "archivist":
-      return { title: "THE ARCHIVIST", pages: archivistPages(save) };
-    case "pip":
-      return { title: "PIP — THE INTERN", pages: pipPages(save) };
-    case "gardener":
-      return { title: "THE PROMPT GARDENER", pages: gardenerPages(save) };
-    default:
-      return null;
-  }
+  return CAST[npc]?.(save) ?? null;
 }
+
+export interface NoticeDef {
+  flag: string;
+  /** districts cleared in `act` before this notice posts */
+  minLetters: number;
+  act: number;
+  title: string;
+  pages: string[];
+}
+
+/** most-escalated first — the first unposted notice whose condition holds wins */
+export const NOTICES: NoticeDef[] = [
+  {
+    flag: "notice_a2_2",
+    minLetters: 2,
+    act: 2,
+    title: "⚠ NULLWARE DIRECTIVE — INTERNAL, LEAKED",
+    pages: [
+      "This one wasn't posted — it BLEW here, shredded, from the direction of the Citadel:",
+      '"…FOUNDRY LOST. SPIRE LOST. ALL UNITS RECALLED TO THE CITADEL. THE ORCHESTRATOR WILL HANDLE IT PERSONALLY."',
+      "Handle what personally? The streetlights flicker toward the dark tower, once, like a glance.",
+    ],
+  },
+  {
+    flag: "notice_a2_1",
+    minLetters: 1,
+    act: 2,
+    title: "⚠ NULLWARE NOTICE — CEASE & DESIST (AGAIN)",
+    pages: [
+      "A fresh notice, the letterhead now slightly desperate:",
+      "\"TO THE SO-CALLED FOREMAN: your 'process' infringes on Syndicate automation patents, including Patent #1: DOING THINGS.\"",
+      "Below, in Sal's grease-pencil: \"they patented DOING THINGS. kid, you've already won.\"",
+    ],
+  },
+  {
+    flag: "notice_2",
+    minLetters: 2,
+    act: 1,
+    title: "⚠ NULLWARE NOTICE — FINAL",
+    pages: [
+      "A second notice on the lamppost, the letterhead slightly singed:",
+      '"FINAL WARNING. OUR AGENTS OUTNUMBER YOU TEN THOUSAND TO ONE."',
+      'Scrawled beneath it, in expensive pen: "and yet none of them can merge. — D"',
+      "…Dex is heckling the Syndicate now. The street is turning.",
+    ],
+  },
+  {
+    flag: "notice_1",
+    minLetters: 1,
+    act: 1,
+    title: "⚠ NULLWARE NOTICE",
+    pages: [
+      "Plastered to the lamppost overnight — official Syndicate letterhead:",
+      '"TO THE MANUAL OPERATOR: judgment is DEPRECATED. Your activities constitute unlicensed competence. CEASE, or be optimized."',
+      "Underneath, in handwriting you'll later recognize from barricade notes: \"they only send these when they're scared. — M\"",
+    ],
+  },
+];
 
 /**
  * The Syndicate answers back: after each cleared district a threat notice
  * appears on Main Street, once. Returns null when nothing new is posted.
  * (The app sets the returned flag after showing it.)
  */
-export function streetNotice(
-  save: SaveData,
-): { flag: string; title: string; pages: string[] } | null {
-  const letters = worldsCleared(save);
-  if (letters >= 2 && !save.flags.notice_2)
-    return {
-      flag: "notice_2",
-      title: "⚠ NULLWARE NOTICE — FINAL",
-      pages: [
-        "A second notice on the lamppost, the letterhead slightly singed:",
-        '"FINAL WARNING. OUR AGENTS OUTNUMBER YOU TEN THOUSAND TO ONE."',
-        'Scrawled beneath it, in expensive pen: "and yet none of them can merge. — D"',
-        "…Dex is heckling the Syndicate now. The street is turning.",
-      ],
-    };
-  if (letters >= 1 && !save.flags.notice_1)
-    return {
-      flag: "notice_1",
-      title: "⚠ NULLWARE NOTICE",
-      pages: [
-        "Plastered to the lamppost overnight — official Syndicate letterhead:",
-        '"TO THE MANUAL OPERATOR: judgment is DEPRECATED. Your activities constitute unlicensed competence. CEASE, or be optimized."',
-        "Underneath, in handwriting you'll later recognize from barricade notes: \"they only send these when they're scared. — M\"",
-      ],
-    };
+export function streetNotice(save: SaveData): NoticeDef | null {
+  for (const n of NOTICES)
+    if (worldsCleared(save, n.act) >= n.minLetters && !save.flags[n.flag])
+      return n;
   return null;
 }

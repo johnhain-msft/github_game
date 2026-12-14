@@ -34,6 +34,8 @@ export class CopilotVM {
   lastHits: string[] = [];
   bestScore = 0;
   promptPassed = false;
+  /** how many prompt duels have been won (setRubric opens the next one) */
+  duelsWon = 0;
   usedSlash: Record<string, number> = {};
   explained: string[] = [];
   suggested: string[] = [];
@@ -198,6 +200,7 @@ export class CopilotVM {
       ),
     );
     if (hits.length >= r.need) {
+      if (!this.promptPassed) this.duelsWon++;
       this.promptPassed = true;
       lines.push(
         L(

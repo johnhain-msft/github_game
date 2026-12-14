@@ -6,15 +6,32 @@
 
 import {
   MASTERY_TO_CRAFT,
+  MAX_AGENTS,
   SKILLS_TO_FORGE,
   agentsUnlocked,
   craftSkill,
   craftable,
+  createAgent,
+  deleteAgent,
+  deployCompanion,
   forgeMacro,
   forgeUnlocked,
+  hasPower,
+  unlockModule,
   type SaveData,
   type TrophyData,
 } from "../engine/progress";
+import {
+  FORGE_BASELINE_RUBRIC,
+  MODULES,
+  TRIGGERS,
+  agentToMarkdown,
+  gradeCard,
+  slug,
+  type ModuleId,
+  type PlayerAgent,
+  type TriggerId,
+} from "../engine/agents";
 import { ALL_LEVELS, WORLDS, type WorldMeta } from "../game/worlds/registry";
 import {
   DECOR,
@@ -341,6 +358,37 @@ export class Modals {
       list.appendChild(row);
     });
     box.appendChild(list);
+    // vaults: optional bonus levels, unlocked by clearing the district
+    if (world.vaults?.length) {
+      const vh = document.createElement("div");
+      vh.className = "modal-text dim";
+      vh.textContent = "VAULTS — optional. Treasure for the thorough.";
+      box.appendChild(vh);
+      const vlist = document.createElement("div");
+      vlist.className = "level-list";
+      const cleared = !!save.flags[`clear_${world.id}`];
+      for (const lid of world.vaults) {
+        const lvl = ALL_LEVELS[lid];
+        const trophy = save.trophies[lid];
+        const row = document.createElement("div");
+        row.className = "level-row" + (cleared ? "" : " locked");
+        const title = document.createElement("span");
+        title.textContent = `◆ ${lvl.name}`;
+        const badge = document.createElement("span");
+        badge.className = "grade";
+        badge.textContent = trophy ? `🏆${trophy.grade}` : cleared ? "—" : "🔒";
+        row.append(title, badge);
+        if (cleared)
+          row.appendChild(
+            this.btn(trophy ? "REPLAY" : "ENTER", () => {
+              close();
+              onPick(lid);
+            }),
+          );
+        vlist.appendChild(row);
+      }
+      box.appendChild(vlist);
+    }
     const note = document.createElement("div");
     note.className = "modal-text dim";
     note.textContent =
@@ -497,17 +545,27 @@ export class Modals {
         label.textContent = `★${m.name} — ${m.commands.join(" → ")}`;
         row.appendChild(label);
         if (agentsUnlocked(save)) {
-          const hired = save.agentHires.includes(m.name);
+          const promoted = save.agents.some((a) => a.fromMacro === m.name);
           row.appendChild(
-            this.btn(hired ? "DISMISS AGENT" : "HIRE AS AGENT 🤖", () => {
-              if (hired)
-                save.agentHires = save.agentHires.filter((n) => n !== m.name);
-              else save.agentHires.push(m.name);
-              audio.sfx("unlock");
-              onChange();
-              close();
-              this.bench(save, onChange);
-            }),
+            this.btn(
+              promoted ? "AGENT CARD ✓" : "PROMOTE TO AGENT CARD ⚒",
+              () => {
+                close();
+                this.agentEditor(
+                  save,
+                  promoted
+                    ? save.agents.find((a) => a.fromMacro === m.name)!
+                    : null,
+                  onChange,
+                  {
+                    name: m.name,
+                    description: `Runs the "${m.name}" macro at the start of every fight.`,
+                    tools: [m.name],
+                    fromMacro: m.name,
+                  },
+                );
+              },
+            ),
           );
         }
         list.appendChild(row);
@@ -516,11 +574,294 @@ export class Modals {
         const ai = document.createElement("div");
         ai.className = "modal-text dim";
         ai.textContent =
-          "AGENTS (unlocked!): a hired agent runs its macro automatically at the start of every fight. You built an automation — and you understand every command in it. That's the difference between you and the Syndicate.";
+          "AGENT CARDS (unlocked!): promote a macro — or author a card from scratch at the AGENT FORGE. Cards use the real .github/agents format, fight beside you, and can walk the town as companions.";
         box.appendChild(ai);
+        box.appendChild(
+          this.btn("OPEN THE AGENT FORGE ⚒🤖", () => {
+            close();
+            this.agentForge(save, onChange);
+          }),
+        );
       }
     }
     box.appendChild(this.btn("CLOSE", () => close()));
+  }
+
+  /** The Agent Forge: your authored agent-card roster. */
+  agentForge(save: SaveData, onChange: () => void): void {
+    const { box, close } = this.shell("⚒ AGENT FORGE");
+    const intro = document.createElement("div");
+    intro.className = "modal-text dim";
+    intro.textContent = agentsUnlocked(save)
+      ? "Author agents the way the pros do — a card per agent, real .github/agents format. Equip a module and DEPLOY one to walk DevTown with you."
+      : `The Forge is cold. Forge ${2} macros at the Skill Bench to light it.`;
+    box.appendChild(intro);
+    const list = document.createElement("div");
+    list.className = "level-list";
+    for (const a of save.agents) {
+      const row = document.createElement("div");
+      row.className = "level-row";
+      const label = document.createElement("span");
+      const mod = a.module ? ` · ${MODULES[a.module].name}` : "";
+      label.textContent = `🤖 ${a.name}${mod} — ${a.description.slice(0, 44)}${a.description.length > 44 ? "…" : ""}`;
+      row.appendChild(label);
+      const deployed = save.companion.agentId === a.id;
+      if (deployed) {
+        const chip = document.createElement("span");
+        chip.className = "grade";
+        chip.textContent = "IN TOWN";
+        row.appendChild(chip);
+      }
+      row.appendChild(
+        this.btn("EDIT", () => {
+          close();
+          this.agentEditor(save, a, onChange);
+        }),
+      );
+      if (a.module && save.modulesUnlocked.includes(a.module))
+        row.appendChild(
+          this.btn(deployed ? "RECALL" : "DEPLOY ▸", () => {
+            deployCompanion(save, deployed ? null : a.id);
+            audio.sfx("unlock");
+            onChange();
+            close();
+            this.agentForge(save, onChange);
+          }),
+        );
+      list.appendChild(row);
+    }
+    if (!save.agents.length && agentsUnlocked(save)) {
+      const p = document.createElement("div");
+      p.className = "modal-text dim";
+      p.textContent =
+        "No cards yet. Your first one unlocks the FOLLOW and FETCH modules.";
+      box.appendChild(p);
+    }
+    box.appendChild(list);
+    if (agentsUnlocked(save) && save.agents.length < MAX_AGENTS)
+      box.appendChild(
+        this.btn("NEW AGENT CARD ⚒", () => {
+          close();
+          this.agentEditor(save, null, onChange);
+        }),
+      );
+    box.appendChild(this.btn("CLOSE", () => close()));
+  }
+
+  /** Card editor: form on the left of your mind, the REAL file on the right. */
+  agentEditor(
+    save: SaveData,
+    existing: PlayerAgent | null,
+    onChange: () => void,
+    prefill?: Partial<PlayerAgent>,
+  ): void {
+    const { box, close } = this.shell(
+      existing ? `EDIT CARD — ${existing.name}` : "NEW AGENT CARD",
+    );
+    const mkLabel = (t: string): HTMLElement => {
+      const l = document.createElement("div");
+      l.className = "modal-text dim";
+      l.textContent = t;
+      return l;
+    };
+    const name = document.createElement("input");
+    name.className = "modal-input";
+    name.maxLength = 24;
+    name.placeholder = "Doc Droid";
+    name.value = existing?.name ?? prefill?.name ?? "";
+    const desc = document.createElement("textarea");
+    desc.className = "modal-input";
+    desc.rows = 2;
+    desc.placeholder =
+      "When should it act? e.g. 'Collects coins along my route through town.'";
+    desc.value = existing?.description ?? prefill?.description ?? "";
+    const instr = document.createElement("textarea");
+    instr.className = "modal-input";
+    instr.rows = 3;
+    instr.placeholder =
+      "Scoped instructions — one job, stated plainly. e.g. 'Stay close. Grab what sparkles. Never touch the lessons.'";
+    instr.value = existing?.instructions ?? prefill?.instructions ?? "";
+
+    box.appendChild(mkLabel("name:"));
+    box.appendChild(name);
+    box.appendChild(
+      mkLabel("description (WHEN to use it — the real format's key field):"),
+    );
+    box.appendChild(desc);
+    box.appendChild(mkLabel("instructions (the markdown body):"));
+    box.appendChild(instr);
+
+    // tools: the player's own macros + skills
+    const toolNames = [
+      ...save.macros.map((m) => m.name),
+      ...save.skills.map((s) => s.name),
+    ];
+    const toolChecks: Array<[string, HTMLInputElement]> = [];
+    if (toolNames.length) {
+      box.appendChild(
+        mkLabel("tools (your macros ★ and skills ⚡ it may run):"),
+      );
+      const wrap = document.createElement("div");
+      wrap.className = "modal-text";
+      for (const t of toolNames) {
+        const lab = document.createElement("label");
+        lab.style.marginRight = "10px";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = (existing?.tools ?? prefill?.tools ?? []).includes(t);
+        lab.appendChild(cb);
+        lab.appendChild(
+          document.createTextNode(
+            ` ${save.macros.some((m) => m.name === t) ? "★" : "⚡"}${t}`,
+          ),
+        );
+        wrap.appendChild(lab);
+        toolChecks.push([t, cb]);
+      }
+      box.appendChild(wrap);
+    }
+
+    // triggers
+    box.appendChild(mkLabel("triggers:"));
+    const trigWrap = document.createElement("div");
+    trigWrap.className = "modal-text";
+    const trigChecks: Array<[TriggerId, HTMLInputElement]> = [];
+    for (const [t, why] of Object.entries(TRIGGERS) as [TriggerId, string][]) {
+      const lab = document.createElement("label");
+      lab.style.display = "block";
+      lab.title = why;
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = existing
+        ? existing.triggers.includes(t)
+        : t === "fight-start";
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(` ${t} — ${why}`));
+      trigWrap.appendChild(lab);
+      trigChecks.push([t, cb]);
+    }
+    box.appendChild(trigWrap);
+
+    // module
+    box.appendChild(mkLabel("companion module (what it does out in town):"));
+    const modSel = document.createElement("select");
+    modSel.className = "modal-input";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "— none (fights only) —";
+    modSel.appendChild(none);
+    for (const [id, m] of Object.entries(MODULES)) {
+      const opt = document.createElement("option");
+      opt.value = id;
+      const locked = !save.modulesUnlocked.includes(id as ModuleId);
+      const unshipped = !m.shipped;
+      opt.disabled = locked || unshipped;
+      opt.textContent = `${m.name} — ${m.desc}${unshipped ? " (coming soon)" : locked ? " (unlock: author your first card)" : ""}`;
+      modSel.appendChild(opt);
+    }
+    modSel.value = existing?.module ?? "";
+    box.appendChild(modSel);
+
+    // chassis color (the companion sprite's palette swap)
+    box.appendChild(mkLabel("chassis color:"));
+    const palSel = document.createElement("select");
+    palSel.className = "modal-input";
+    [
+      "Cooperative Blue",
+      "Guild Green",
+      "Archivist Violet",
+      "Foundry Red",
+    ].forEach((name, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = name;
+      palSel.appendChild(opt);
+    });
+    palSel.value = String(existing?.palette ?? 0);
+    box.appendChild(palSel);
+
+    // live panel: quality meter + the real file
+    const meter = document.createElement("div");
+    meter.className = "modal-text";
+    const missBox = document.createElement("div");
+    missBox.className = "modal-text dim";
+    const fileLabel = mkLabel("");
+    const pre = document.createElement("div");
+    pre.className = "modal-text dim";
+    pre.style.whiteSpace = "pre-wrap";
+    pre.style.fontSize = "10px";
+    pre.style.border = "1px solid #30363d";
+    pre.style.padding = "6px";
+    box.appendChild(meter);
+    box.appendChild(missBox);
+    box.appendChild(fileLabel);
+    box.appendChild(pre);
+
+    const draft = (): PlayerAgent => ({
+      id: existing?.id ?? slug(name.value || "agent"),
+      name: name.value.trim() || "Agent",
+      description: desc.value.trim(),
+      instructions: instr.value.trim(),
+      tools: toolChecks.filter(([, cb]) => cb.checked).map(([t]) => t),
+      triggers: trigChecks.filter(([, cb]) => cb.checked).map(([t]) => t),
+      module: (modSel.value || null) as ModuleId | null,
+      palette: parseInt(palSel.value, 10) || 0,
+      fromMacro: existing?.fromMacro ?? prefill?.fromMacro,
+      createdISO: existing?.createdISO ?? new Date().toISOString(),
+    });
+    const refresh = (): void => {
+      const d = draft();
+      const g = gradeCard(d, FORGE_BASELINE_RUBRIC);
+      meter.textContent = `card quality: ${"▰".repeat(g.score)}${"▱".repeat(Math.max(0, g.max - g.score))}`;
+      missBox.textContent = g.misses
+        .slice(0, 2)
+        .map((m) => `☆ ${m.key}: ${m.why}`)
+        .join("   ");
+      fileLabel.textContent = `.github/agents/${d.id}.md — this is the REAL file format:`;
+      pre.textContent = agentToMarkdown(d);
+    };
+    for (const el of [name, desc, instr, modSel])
+      el.addEventListener("input", refresh);
+    for (const [, cb] of [...toolChecks, ...trigChecks])
+      cb.addEventListener("change", refresh);
+    refresh();
+
+    box.appendChild(
+      this.btn("SAVE CARD ⚒", () => {
+        const d = draft();
+        if (existing) {
+          Object.assign(existing, { ...d, id: existing.id });
+          audio.sfx("craft");
+        } else {
+          const made = createAgent(save, d);
+          if (!made) {
+            missBox.textContent =
+              "☆ could not save: the Forge is locked, full, or that name is taken";
+            return;
+          }
+          audio.sfx("craft");
+        }
+        onChange();
+        close();
+        this.agentForge(save, onChange);
+      }),
+    );
+    if (existing)
+      box.appendChild(
+        this.btn("DELETE", () => {
+          deleteAgent(save, existing.id);
+          onChange();
+          close();
+          this.agentForge(save, onChange);
+        }),
+      );
+    box.appendChild(
+      this.btn("CANCEL", () => {
+        close();
+        this.agentForge(save, onChange);
+      }),
+    );
+    name.focus();
   }
 
   /** quick travel map */
@@ -729,7 +1070,9 @@ export class Modals {
       })),
     ];
     for (const item of items) {
-      const price = priceOf(item.source);
+      // Regular Customer power: Roy knocks 20% off
+      const base = priceOf(item.source);
+      const price = hasPower(save, "haggler") ? Math.ceil(base * 0.8) : base;
       const owned =
         item.kind === "c"
           ? save.cosmetics.unlocked.includes(item.id)
@@ -764,6 +1107,29 @@ export class Modals {
           }),
         );
       }
+      list.appendChild(row);
+    }
+    // Roy's exclusive: the TIDY companion module — pure cozy, pure coin sink
+    if (agentsUnlocked(save) && !save.modulesUnlocked.includes("tidy")) {
+      const row = document.createElement("div");
+      row.className = "level-row";
+      const label = document.createElement("span");
+      label.textContent = "🤖 TIDY module (your agents dust your room) — ◉ 30";
+      row.appendChild(label);
+      row.appendChild(
+        this.btn("BUY", () => {
+          if (save.coins < 30) {
+            audio.sfx("error");
+            return;
+          }
+          save.coins -= 30;
+          unlockModule(save, "tidy");
+          audio.sfx("unlock");
+          onChange();
+          close();
+          this.shop(save, onChange);
+        }),
+      );
       list.appendChild(row);
     }
     box.appendChild(list);

@@ -48,6 +48,40 @@ export interface Bot {
   turnCooldown: number;
 }
 
+/** a deployed player agent walking the world — invulnerable, non-solid, RNG-FREE */
+export type CompanionModule =
+  "follow" | "fetch" | "scout" | "greet" | "patrol" | "tidy";
+
+export interface CompanionSpec {
+  name: string;
+  module: CompanionModule;
+  /** jacket-palette index for the sprite swap */
+  palette: number;
+}
+
+export interface Companion {
+  spec: CompanionSpec;
+  pos: Vec;
+  facing: Facing;
+  moving: boolean;
+  walk: number;
+  /** current BFS path (tile coords), walked head-first */
+  path: Array<[number, number]>;
+  /** steps until the next replan */
+  repath: number;
+  /** true while the current path chases a module target (not heel-follow) */
+  fetching: boolean;
+  /** npc entity indexes already greeted this visit */
+  greeted: Set<number>;
+  /** tidy spots (by index into tidySpots) already dusted this visit */
+  tidied: Set<number>;
+  /** cooldowns, in steps */
+  pingCd: number;
+  alertCd: number;
+  /** patrol: which orbit corner we're heading for */
+  patrolIdx: number;
+}
+
 export interface Sim {
   level: ParsedLevel;
   player: PlayerBody;
@@ -62,6 +96,11 @@ export interface Sim {
   time: number;
   exited: boolean;
   rng: Rng;
+  companion: Companion | null;
+  /** entity indexes the scout module runs ahead to (the app mirrors quest markers) */
+  scoutTargets: Set<number>;
+  /** tile positions the tidy module dusts (the app passes placed-decor spots) */
+  tidySpots: Vec[];
 }
 
 const DIRS: Vec[] = [
@@ -76,6 +115,10 @@ export interface SimOpts {
   magnet?: boolean;
   /** coin entity indexes already collected in a previous visit — never respawn */
   takenCoins?: Iterable<number>;
+  /** deployed agent companion, if any */
+  companion?: CompanionSpec;
+  /** tile positions (px) the tidy module should visit */
+  tidySpots?: Vec[];
 }
 
 export function createSim(
@@ -123,6 +166,25 @@ export function createSim(
     time: 0,
     exited: false,
     rng,
+    companion: opts.companion
+      ? {
+          spec: opts.companion,
+          pos: { x: level.spawn.x - 10, y: level.spawn.y + 6 },
+          facing: "down",
+          moving: false,
+          walk: 0,
+          path: [],
+          repath: 0,
+          fetching: false,
+          greeted: new Set(),
+          tidied: new Set(),
+          pingCd: 0,
+          alertCd: 0,
+          patrolIdx: 0,
+        }
+      : null,
+    scoutTargets: new Set(),
+    tidySpots: opts.tidySpots ?? [],
   };
 }
 
@@ -291,6 +353,11 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
     }
   }
 
+  // --- the companion (deployed agent): deterministic, RNG-free, a ghost to
+  // the world — it can't be hurt, can't trigger gates/doors/exits, and its
+  // pathing runs gates-CLOSED so it never collects behind an uncleared lesson
+  if (sim.companion) stepCompanion(sim, ev);
+
   // --- entities under / adjacent to the player
   for (const e of sim.level.entities) {
     if (sim.used.has(e.index)) continue;
@@ -357,6 +424,250 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
   }
 
   return ev;
+}
+
+const COMPANION_SPEED = 70; // trots a little behind the player's 92
+const REPATH_STEPS = 30;
+const FETCH_RANGE_TILES = 8;
+
+/** nearest available coin the companion can legally reach (BFS, gates closed) */
+function fetchPath(sim: Sim, from: Vec): Array<[number, number]> | null {
+  const coinTiles = new Map<string, number>();
+  for (const e of sim.level.entities)
+    if (e.spec.kind === "coin" && !sim.used.has(e.index))
+      coinTiles.set(`${e.tx},${e.ty}`, e.index);
+  if (!coinTiles.size) return null;
+  const path = bfsPath(
+    sim.level,
+    from,
+    (tx, ty) => coinTiles.has(`${tx},${ty}`),
+    false,
+    sim.cleared,
+  );
+  if (!path || path.length - 1 > FETCH_RANGE_TILES) return null;
+  return path;
+}
+
+function stepCompanion(sim: Sim, ev: StepEvent[]): void {
+  const c = sim.companion!;
+  const p = sim.player;
+  const dx = p.pos.x - c.pos.x;
+  const dy = p.pos.y - c.pos.y;
+  const distToPlayer = Math.hypot(dx, dy);
+
+  // anti-stuck: a respawn/teleport left it far behind — just be at your heel
+  if (distToPlayer > TILE * 10) {
+    c.pos = { x: p.pos.x - 10, y: p.pos.y + 6 };
+    c.path = [];
+    c.repath = 0;
+    return;
+  }
+
+  if (c.pingCd > 0) c.pingCd--;
+  if (c.alertCd > 0) c.alertCd--;
+
+  if (c.repath > 0) c.repath--;
+  if (c.repath === 0 || !c.path.length) {
+    c.repath = REPATH_STEPS;
+    let planned: Array<[number, number]> | null = null;
+    c.fetching = false;
+    if (c.spec.module === "fetch") {
+      planned = fetchPath(sim, c.pos);
+      if (planned) c.fetching = true;
+    } else if (c.spec.module === "scout" && sim.scoutTargets.size) {
+      // run ahead to the quest beacon (gates closed — scouts don't cheat)
+      const targetTiles = new Map<string, number>();
+      for (const e of sim.level.entities)
+        if (
+          sim.scoutTargets.has(e.index) &&
+          !sim.cleared.has(e.index) &&
+          !sim.used.has(e.index)
+        )
+          targetTiles.set(`${e.tx},${e.ty}`, e.index);
+      if (targetTiles.size) {
+        // stand BESIDE the target (its own tile may be a solid gate)
+        const nearTarget = (tx: number, ty: number): boolean =>
+          [
+            `${tx + 1},${ty}`,
+            `${tx - 1},${ty}`,
+            `${tx},${ty + 1}`,
+            `${tx},${ty - 1}`,
+          ].some((k) => targetTiles.has(k));
+        planned = bfsPath(sim.level, c.pos, nearTarget, false, sim.cleared);
+        if (planned) c.fetching = true;
+      }
+    } else if (c.spec.module === "greet") {
+      // detour to an ungreeted townsperson nearby
+      const npcTiles = new Map<string, number>();
+      for (const e of sim.level.entities)
+        if (e.spec.kind === "npc" && !c.greeted.has(e.index))
+          npcTiles.set(`${e.tx},${e.ty}`, e.index);
+      if (npcTiles.size) {
+        const nearNpc = (tx: number, ty: number): boolean =>
+          [
+            `${tx + 1},${ty}`,
+            `${tx - 1},${ty}`,
+            `${tx},${ty + 1}`,
+            `${tx},${ty - 1}`,
+          ].some((k) => npcTiles.has(k));
+        const detour = bfsPath(sim.level, c.pos, nearNpc, false, sim.cleared);
+        if (detour && detour.length - 1 <= 6) {
+          planned = detour;
+          c.fetching = true;
+        }
+      }
+    } else if (c.spec.module === "patrol") {
+      // orbit the player: cycle 4 corners of a 3-tile square around them
+      const ptx = Math.floor(p.pos.x / TILE);
+      const pty = Math.floor(p.pos.y / TILE);
+      const corners: Array<[number, number]> = [
+        [ptx - 3, pty - 3],
+        [ptx + 3, pty - 3],
+        [ptx + 3, pty + 3],
+        [ptx - 3, pty + 3],
+      ];
+      for (let tries = 0; tries < 4 && !planned; tries++) {
+        const [ctx2, cty2] = corners[c.patrolIdx % 4];
+        planned = bfsPath(
+          sim.level,
+          c.pos,
+          (tx, ty) => tx === ctx2 && ty === cty2,
+          false,
+          sim.cleared,
+        );
+        if (!planned || planned.length <= 1) {
+          planned = null;
+          c.patrolIdx++;
+        }
+      }
+      if (planned) {
+        c.fetching = true;
+        c.patrolIdx++;
+      }
+    } else if (c.spec.module === "tidy" && sim.tidySpots.length) {
+      // visit each decor spot once per visit, dust, sparkle
+      const next = sim.tidySpots.findIndex((_, i) => !c.tidied.has(i));
+      if (next !== -1) {
+        const spot = sim.tidySpots[next];
+        planned = bfsPath(
+          sim.level,
+          c.pos,
+          (tx, ty) =>
+            Math.abs(tx - Math.floor(spot.x / TILE)) +
+              Math.abs(ty - Math.floor(spot.y / TILE)) <=
+            1,
+          false,
+          sim.cleared,
+        );
+        if (planned) c.fetching = true;
+      }
+    }
+    if (!planned) {
+      // follow: path to the player's tile when lagging behind
+      if (distToPlayer > 28)
+        planned = bfsPath(
+          sim.level,
+          c.pos,
+          (tx, ty) =>
+            tx === Math.floor(p.pos.x / TILE) &&
+            ty === Math.floor(p.pos.y / TILE),
+          false,
+          sim.cleared,
+        );
+    }
+    c.path = planned?.slice(1) ?? [];
+  }
+
+  // heel rule: a follower stops BESIDE you, never on top of you
+  if (!c.fetching && c.path.length && distToPlayer < 20) c.path = [];
+
+  // walk the path head-first
+  c.moving = false;
+  if (c.path.length) {
+    const [tx, ty] = c.path[0];
+    const target = { x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 };
+    const mx = target.x - c.pos.x;
+    const my = target.y - c.pos.y;
+    const dist = Math.hypot(mx, my);
+    if (dist < 2) {
+      c.path.shift();
+    } else {
+      const stepLen = Math.min(COMPANION_SPEED * DT, dist);
+      c.pos.x += (mx / dist) * stepLen;
+      c.pos.y += (my / dist) * stepLen;
+      c.moving = true;
+      c.walk += DT * 10;
+      if (Math.abs(mx) >= Math.abs(my)) c.facing = mx > 0 ? "right" : "left";
+      else c.facing = my > 0 ? "down" : "up";
+    }
+  }
+
+  // fetch: scoop a coin it stands on (companion coins are worth coins, not XP)
+  if (c.spec.module === "fetch") {
+    for (const e of sim.level.entities) {
+      if (e.spec.kind !== "coin" || sim.used.has(e.index)) continue;
+      const cc = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
+      if (overlaps(c.pos, 10, 10, cc, 14, 14)) {
+        sim.used.add(e.index);
+        ev.push({ type: "companionCoin", at: cc, index: e.index });
+        c.path = [];
+        c.repath = 0;
+      }
+    }
+  }
+
+  // scout: ping the beacon it reached
+  if (c.spec.module === "scout" && c.pingCd === 0) {
+    for (const e of sim.level.entities) {
+      if (!sim.scoutTargets.has(e.index)) continue;
+      if (sim.cleared.has(e.index) || sim.used.has(e.index)) continue;
+      const cc = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
+      if (Math.hypot(c.pos.x - cc.x, c.pos.y - cc.y) < TILE * 1.6) {
+        ev.push({ type: "companionPing", at: cc, index: e.index });
+        c.pingCd = 600;
+        break;
+      }
+    }
+  }
+
+  // greet: hello, townsperson (once each per visit)
+  if (c.spec.module === "greet") {
+    for (const e of sim.level.entities) {
+      if (e.spec.kind !== "npc" || c.greeted.has(e.index)) continue;
+      const cc = { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 };
+      if (Math.hypot(c.pos.x - cc.x, c.pos.y - cc.y) < TILE * 1.6) {
+        c.greeted.add(e.index);
+        ev.push({ type: "companionGreet", at: cc, npc: e.spec.npc });
+        c.path = [];
+        c.repath = 0;
+      }
+    }
+  }
+
+  // patrol: bark when a live bot prowls near the companion
+  if (c.spec.module === "patrol" && c.alertCd === 0) {
+    for (const b of sim.bots) {
+      if (!b.alive) continue;
+      if (Math.hypot(c.pos.x - b.pos.x, c.pos.y - b.pos.y) < TILE * 3) {
+        ev.push({ type: "companionAlert", at: { ...b.pos } });
+        c.alertCd = 600;
+        break;
+      }
+    }
+  }
+
+  // tidy: dust the decor it reached
+  if (c.spec.module === "tidy") {
+    sim.tidySpots.forEach((spot, i) => {
+      if (c.tidied.has(i)) return;
+      if (Math.hypot(c.pos.x - spot.x, c.pos.y - spot.y) < TILE * 1.6) {
+        c.tidied.add(i);
+        ev.push({ type: "companionTidy", at: { ...spot } });
+        c.path = [];
+        c.repath = 0;
+      }
+    });
+  }
 }
 
 /** After fleeing a fight, step the player one tile back from the gate. */

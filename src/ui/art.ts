@@ -94,6 +94,139 @@ function mist(
 }
 
 export const BACKDROPS: Record<string, Painter> = {
+  foundry(ctx, w, h) {
+    // furnace dusk: ember sky, gantry cranes, crate silhouettes
+    sky(ctx, w, h, "#1c0f0a", "#2e160c");
+    rect(ctx, "#e3b341", 40, 30, 10, 10); // furnace glow on the horizon haze
+    ctx.globalAlpha = 0.35;
+    rect(ctx, "#db6d28", 0, h * 0.5, w, 4);
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 26; i++)
+      rect(
+        ctx,
+        "#f85149",
+        hx(61, i * 3, w),
+        hx(62, i, Math.floor(h * 0.5)),
+        1,
+        1,
+      ); // embers
+    // gantry cranes
+    for (let g = 0; g < 3; g++) {
+      const x = 40 + g * 150 + hx(63, g, 40);
+      rect(ctx, "#0d1117", x, h * 0.3, 6, h * 0.5);
+      rect(ctx, "#0d1117", x - 44, h * 0.3, 110, 5);
+      rect(ctx, "#0d1117", x + 56, h * 0.3 + 5, 2, 24);
+      rect(ctx, "#e3b341", x + 52, h * 0.3 + 29, 10, 8); // hanging crate
+    }
+    // crate stacks along the ground line
+    for (let i = 0; i < 9; i++) {
+      const x = hx(67, i * 5, w);
+      const hh = 10 + hx(68, i, 18);
+      rect(ctx, "#161b22", x, h * 0.8 - hh, 22, hh);
+      rect(ctx, "#21262d", x, h * 0.8 - hh, 22, 3);
+    }
+    rect(ctx, "#0d1117", 0, h * 0.8, w, h * 0.2);
+    mist(ctx, w, h, 69, "#db6d28", 3);
+  },
+  spire(ctx, w, h) {
+    // enterprise altitude: thin air, one monolith, clouds BELOW you
+    sky(ctx, w, h, "#0a0f24", "#141833");
+    stars(ctx, w, h, 71, 70);
+    // the monolith with its window ledger
+    rect(ctx, "#0d1117", w * 0.62, 20, 64, h * 0.75);
+    rect(ctx, "#161b22", w * 0.62 - 8, 20, 8, h * 0.75);
+    for (let wy = 30; wy < h * 0.72; wy += 9)
+      for (let wx = 0; wx < 7; wx++)
+        if (hx(73, wx * 131 + wy, 10) > 5)
+          rect(
+            ctx,
+            hx(74, wx * 17 + wy, 10) > 8 ? "#bc8cff" : "#58a6ff",
+            w * 0.62 + 5 + wx * 8,
+            wy,
+            3,
+            4,
+          );
+    rect(ctx, "#bc8cff", w * 0.62 + 28, 8, 4, 12); // spire antenna
+    // sibling towers, further off
+    skyline(ctx, w * 0.5, h * 0.82, 77, "#0d1117", "#30363d");
+    // cloud deck below the floors
+    ctx.globalAlpha = 0.45;
+    for (let i = 0; i < 8; i++)
+      rect(
+        ctx,
+        "#2e2d52",
+        hx(79, i * 7, w) - 20,
+        h * 0.78 + hx(80, i, 30),
+        60 + hx(81, i, 50),
+        5,
+      );
+    ctx.globalAlpha = 1;
+  },
+  academy(ctx, w, h) {
+    // campus dusk: arched cloisters, fiber-optic ivy, drifting glyph motes
+    sky(ctx, w, h, "#07222b", "#0c3340");
+    stars(ctx, w, h, 83, 30, "#39c5cf");
+    // cloister arches
+    for (let a = 0; a < 6; a++) {
+      const x = 16 + a * 80;
+      rect(ctx, "#0d1117", x, h * 0.45, 56, h * 0.4);
+      rect(ctx, "#07222b", x + 8, h * 0.5, 40, h * 0.3);
+      rect(ctx, "#39c5cf", x + 26, h * 0.42, 4, 4); // lamp in the arch crown
+    }
+    // fiber ivy strands climbing the columns
+    ctx.globalAlpha = 0.6;
+    for (let i = 0; i < 18; i++) {
+      const x = hx(85, i * 11, w);
+      for (let s = 0; s < 9; s++)
+        rect(
+          ctx,
+          s % 2 ? "#3fb950" : "#39c5cf",
+          x + hx(86, s + i, 5) - 2,
+          h * 0.45 + s * 9,
+          2,
+          5,
+        );
+    }
+    ctx.globalAlpha = 1;
+    // glyph motes
+    for (let i = 0; i < 14; i++)
+      rect(
+        ctx,
+        "#f0f6fc",
+        hx(87, i * 13, w),
+        hx(88, i, Math.floor(h * 0.4)),
+        2,
+        2,
+      );
+    rect(ctx, "#0d1117", 0, h * 0.85, w, h * 0.15);
+  },
+  citadel(ctx, w, h) {
+    // the Syndicate's tower: near-black, one red core line, data rain
+    sky(ctx, w, h, "#0a0508", "#140a10");
+    stars(ctx, w, h, 89, 16, "#6e7681");
+    // the black tower, drinking light
+    rect(ctx, "#05070a", w * 0.4, 10, 90, h * 0.85);
+    rect(ctx, "#0d1117", w * 0.4 - 10, h * 0.3, 10, h * 0.55);
+    rect(ctx, "#0d1117", w * 0.4 + 90, h * 0.45, 10, h * 0.4);
+    // the core line
+    rect(ctx, "#f85149", w * 0.4 + 43, 14, 3, h * 0.8);
+    ctx.globalAlpha = 0.5;
+    rect(ctx, "#f85149", w * 0.4 + 40, 14, 9, 4);
+    ctx.globalAlpha = 1;
+    // data rain
+    ctx.globalAlpha = 0.4;
+    for (let i = 0; i < 26; i++) {
+      const x = hx(91, i * 7, w);
+      rect(ctx, "#f85149", x, hx(92, i, h), 1, 5 + hx(93, i, 8));
+    }
+    ctx.globalAlpha = 1;
+    // broken marketplace stalls at the base
+    for (let i = 0; i < 6; i++) {
+      const x = hx(95, i * 9, w);
+      rect(ctx, "#161b22", x, h * 0.84 - hx(96, i, 8), 26, 12);
+    }
+    rect(ctx, "#05070a", 0, h * 0.88, w, h * 0.12);
+  },
   street(ctx, w, h) {
     sky(ctx, w, h, "#0b1d3a", "#122a4d");
     stars(ctx, w, h, 7, 50);

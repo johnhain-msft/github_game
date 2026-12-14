@@ -34,6 +34,10 @@ const FLOORS: Record<string, FloorTheme> = {
   penthouse: { base: "#241620", alt: "#1e121b", accent: "#3a2030" },
   commons: { base: "#132228", alt: "#101d22", accent: "#1d3a42" },
   slop: { base: "#232013", alt: "#1e1b10", accent: "#3a3420" },
+  foundry: { base: "#241a14", alt: "#1f1611", accent: "#432a18" },
+  spire: { base: "#1b1b2e", alt: "#171727", accent: "#2e2d52" },
+  academy: { base: "#10262b", alt: "#0d2126", accent: "#1a434c" },
+  citadel: { base: "#200f14", alt: "#1a0c10", accent: "#3a1420" },
 };
 
 export function updateCamera(cam: Camera, sim: Sim): void {
@@ -328,6 +332,37 @@ export function drawScene(
       ctx.drawImage(renderSprite(b.bot), 0, 0);
       ctx.restore();
     } else ctx.drawImage(renderSprite(b.bot), x, y);
+  }
+
+  // the companion: a player-built agent trotting along, named like a pet
+  if (sim.companion) {
+    const c = sim.companion;
+    const x = Math.round(c.pos.x - 8 - cx);
+    const hop = c.moving ? Math.floor(c.walk * 2) % 2 : 0;
+    const bob = c.moving ? 0 : Math.sin(tick / 24) > 0.5 ? 1 : 0;
+    const y = Math.round(c.pos.y - 9 - cy) - hop + bob;
+    shadow(ctx, x + 8, Math.round(c.pos.y - cy) + 5, c.moving ? 5 : 4);
+    const img = renderSprite("agentbot", {
+      skin: 0,
+      hair: 0,
+      jacket: c.spec.palette,
+    });
+    if (c.facing === "left") {
+      ctx.save();
+      ctx.translate(x + 16, y);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, 0);
+      ctx.restore();
+    } else ctx.drawImage(img, x, y);
+    // name tag, marquee-plate style
+    ctx.font = "6px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    const tag = c.spec.name.slice(0, 12).toUpperCase();
+    const w = tag.length * 4 + 6;
+    ctx.fillStyle = "rgba(13, 17, 23, 0.8)";
+    ctx.fillRect(x + 8 - w / 2, y - 7, w, 7);
+    ctx.fillStyle = "#39c5cf";
+    ctx.fillText(tag, x + 8, y - 1.5);
   }
 
   // the Dev (blink during i-frames). Walking: torso bob + alternating 1px leg
