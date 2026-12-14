@@ -3,3 +3,6 @@ dist/
 *.log
 .DS_Store
 .playwright-mcp/
+
+# demo video (large binary) — upload to the submission portal instead
+docs/submission-demo.mp4
