@@ -1,11 +1,9 @@
 /**
  * Live-Copilot client. The companion server (play-ai.mjs) answers /ai/health;
  * the Commons then becomes a real conversation with the GitHub Copilot API
- * through the player's own gh login. The game probes continuously, so the
- * companion can be started mid-session — no relaunch — and it probes both
- * same-origin (game served by the companion) and localhost:8731 (game served
- * statically: vite dev, file://, anything). Pure helpers are exported for
- * headless tests.
+ * through the player's own gh login. Local pages probe continuously, so the
+ * companion can be started mid-session without a relaunch. Hosted pages never
+ * probe localhost or the same origin for an AI companion.
  */
 
 export interface AiStatus {
@@ -32,12 +30,34 @@ export function aiStatus(): AiStatus {
   return status;
 }
 
+function currentOrigin(): string {
+  return typeof window === "undefined"
+    ? COMPANION
+    : (window.location.origin || "null");
+}
+
+/** Local pages may use the companion; a public hosted game may not. */
+export function isLocalAiOrigin(origin: string): boolean {
+  if (origin === "null") return true;
+  try {
+    const url = new URL(origin);
+    if (url.protocol === "file:") return true;
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Base URLs to probe, in order: an explicit ?ai=<port> override, the page's
  * own origin, then the companion's default port (skipped when it IS the
- * page's origin). Pure — exported for tests.
+ * page's origin). Hosted origins return no candidates.
  */
 export function aiCandidates(search: string, origin: string): string[] {
+  if (!isLocalAiOrigin(origin)) return [];
   const out: string[] = [];
   const port = new URLSearchParams(search).get("ai");
   if (port && /^\d+$/.test(port)) out.push(`http://localhost:${port}`);
@@ -50,7 +70,13 @@ export function aiCandidates(search: string, origin: string): string[] {
 export async function probeAi(): Promise<AiStatus> {
   if (typeof window === "undefined") return status;
   const loc = window.location;
-  for (const b of aiCandidates(loc?.search ?? "", loc?.origin ?? "")) {
+  const candidates = aiCandidates(loc?.search ?? "", loc?.origin ?? "");
+  if (!candidates.length) {
+    base = "";
+    status = { live: false, found: false, model: "" };
+    return status;
+  }
+  for (const b of candidates) {
     try {
       const res = await fetch(`${b}/ai/health`, {
         signal: AbortSignal.timeout(2500),
@@ -69,11 +95,20 @@ export async function probeAi(): Promise<AiStatus> {
 }
 
 /**
- * Keep probing forever: every few seconds while offline (so starting the
+ * Keep probing local pages: every few seconds while offline (so starting the
  * companion mid-game lights the link up), lazily once live (to notice it
- * going away). onChange fires after every probe; returns a stop function.
+ * going away). Hosted pages report offline once and schedule no work.
  */
 export function watchAi(onChange: (st: AiStatus) => void): () => void {
+  if (
+    typeof window !== "undefined" &&
+    aiCandidates(window.location.search ?? "", window.location.origin ?? "").length === 0
+  ) {
+    base = "";
+    status = { live: false, found: false, model: "" };
+    onChange(status);
+    return () => undefined;
+  }
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async (): Promise<void> => {
@@ -107,7 +142,40 @@ export interface SetupStep {
  * copy-paste command, and the probe loop ticks steps off live as the
  * companion appears (found) and the login lands (live). Pure — tested.
  */
-export function setupSteps(st: AiStatus): SetupStep[] {
+export function setupSteps(
+  st: AiStatus,
+  origin = currentOrigin(),
+): SetupStep[] {
+  if (!isLocalAiOrigin(origin)) {
+    return [
+      {
+        label: "CLONE THE GAME",
+        detail:
+          "Run these steps in a terminal on your own machine. You need Git, Node 20.19+ or 22.12+, and GitHub CLI. This hosted copy stays offline.",
+        cmds: [`git clone ${REPO_URL}.git`],
+        state: "now",
+      },
+      {
+        label: "INSTALL + BUILD",
+        detail: "Install the locked dependencies and build the local game.",
+        cmds: ["cd github_game", "npm install", "npm run build"],
+        state: "todo",
+      },
+      {
+        label: "SIGN IN ONCE",
+        detail: "Use your existing GitHub account; the companion borrows this login.",
+        cmds: ["gh auth login"],
+        state: "todo",
+      },
+      {
+        label: "PLAY LOCALLY",
+        detail:
+          "Start the companion, then open http://localhost:8731 in your browser.",
+        cmds: ["node play-ai.mjs"],
+        state: "todo",
+      },
+    ];
+  }
   return [
     {
       label: "START THE COMPANION",
@@ -140,9 +208,60 @@ export function setupSteps(st: AiStatus): SetupStep[] {
   ];
 }
 
+export function aiSetupIntro(origin = currentOrigin()): string {
+  if (!isLocalAiOrigin(origin)) {
+    return (
+      "This hosted copy never connects to a companion on your computer. " +
+      "Run the steps below locally to play the Copilot districts. " +
+      "Copilot conversations spend your own GitHub Copilot quota."
+    );
+  }
+  return (
+    "The Commons talks to the REAL GitHub Copilot through your own GitHub login — " +
+    "conversations there spend real Copilot quota. Everything below happens on YOUR machine; " +
+    "this page never sees a key. Leave this open: it updates by itself."
+  );
+}
+
+export function aiSetupTitle(origin = currentOrigin()): string {
+  return isLocalAiOrigin(origin)
+    ? "⚡ LINK A LIVE COPILOT"
+    : "⚡ PLAY COPILOT DISTRICTS LOCALLY";
+}
+
+export function aiGatePages(
+  worldName: string,
+  origin = currentOrigin(),
+): string[] {
+  if (!isLocalAiOrigin(origin)) {
+    return [
+      "Drifting mist seals the gate. This hosted copy never contacts a Copilot companion on your computer.",
+      `"${worldName.toUpperCase()} RUNS ON A LIVE COPILOT. PLAY THE FULL VERSION LOCALLY."`,
+      [
+        "1. git clone https://github.com/johnhain-msft/github_game.git",
+        "2. cd github_game",
+        "3. npm install",
+        "4. npm run build",
+        "5. gh auth login",
+        "6. node play-ai.mjs",
+        "7. Open http://localhost:8731",
+      ].join("\n"),
+      "Copilot conversations spend your own GitHub Copilot quota.",
+    ];
+  }
+  return [
+    "Drifting mist seals the gate. A brass plaque reads:",
+    `"${worldName.toUpperCase()} RUNS ON A LIVE COPILOT. BRING ONE."`,
+    "The offline districts work without one. The mist is patient.",
+  ];
+}
+
 export async function aiChat(
   messages: ChatMsg[],
 ): Promise<{ content: string; tokens: number | null }> {
+  if (!isLocalAiOrigin(currentOrigin())) {
+    throw new Error("Live Copilot play is available from the local companion only.");
+  }
   const res = await fetch(`${base}/ai/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },

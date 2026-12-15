@@ -143,10 +143,16 @@ The Copilot Commons talks to the **real GitHub Copilot API** — you just chat
 naturally ("hey, what does rebase actually do?") and the model answers in
 character AND grades the training objective. No incantations, no canned text.
 
+Requirements: Git, Node 20.19+ or 22.12+, and GitHub CLI.
+
 ```bash
+git clone https://github.com/johnhain-msft/github_game.git
+cd github_game
+npm install
 npm run build
-node play-ai.mjs        # or double-click "Play with AI.command"
-# → http://localhost:8731
+gh auth login           # once, or use GITHUB_TOKEN
+node play-ai.mjs
+# open http://localhost:8731
 ```
 
 The companion server tunnels through your existing `gh auth login` session
@@ -155,20 +161,22 @@ gate is mist-sealed with instructions, and the game warns before linking that
 conversations spend real Copilot quota (per-reply token counts are shown).
 The other two districts are fully offline either way.
 
-**No relaunch needed**: you can start `play-ai.mjs` while the game is already
-open — from `npm run dev`, the offline double-click build, anything. The game
-re-probes every few seconds; when the companion appears (default
+**No relaunch needed on local pages**: you can start `play-ai.mjs` while the
+game is already open from `npm run dev` or the offline double-click build.
+The game re-probes every few seconds; when the companion appears (default
 `localhost:8731`, or `?ai=<port>` in the game URL for a custom `PTS_PORT`),
 the AI dot lights up, a toast announces it, and the mist lifts in place. The
 companion only answers pages on localhost / `file://`, and your token never
-leaves the server process.
+leaves the server process. A game served from a public `http(s)` origin never
+probes localhost or `/ai/health`; its setup screen points to the local steps
+above.
 
 **Guided setup, in-game**: click the `AI ○` dot in the HUD (or walk into the
 mist-sealed Commons gate) for a setup wizard with copy-paste commands —
-`git clone … && node github_game/play-ai.mjs`, then `gh auth login` if needed.
-The companion has zero npm dependencies, so there is no install or build step.
-The checklist ticks itself off live as each piece comes up: companion detected
-→ login detected → mist lifts.
+clone, install, build, sign in, start the companion, and open the local URL.
+On a local page the checklist ticks itself off live as each piece comes up:
+companion detected → login detected → mist lifts. A hosted page instead shows
+only the copy-paste local path and never starts a probe loop.
 
 ## Honest simulation
 

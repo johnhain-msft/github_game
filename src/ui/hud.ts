@@ -65,12 +65,14 @@ export class Hud {
     this.soundBtn.textContent = audio.isMuted ? "🔇" : "🔊";
   }
 
-  setAi(live: boolean, model: string): void {
+  setAi(live: boolean, model: string, hosted = false): void {
     this.aiEl.textContent = live ? "AI ●" : "AI ○";
     this.aiEl.className = "hud-ai" + (live ? " live" : "");
     this.aiEl.title = live
       ? `Copilot link LIVE (${model}) — the Commons talks to real GitHub Copilot`
-      : "Copilot link offline — click for guided setup (no restart needed)";
+      : hosted
+        ? "Copilot play is local-only — click for full-version setup"
+        : "Copilot link offline — click for guided setup (no restart needed)";
   }
 
   setQuest(text: string | null): void {

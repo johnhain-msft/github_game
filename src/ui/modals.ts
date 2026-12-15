@@ -49,7 +49,12 @@ import {
 } from "../engine/progress";
 import { audio } from "./audio";
 import { SKINS, HAIRS, JACKETS, renderDev } from "./sprites";
-import { setupSteps, type AiStatus } from "./ai";
+import {
+  aiSetupIntro,
+  aiSetupTitle,
+  setupSteps,
+  type AiStatus,
+} from "./ai";
 
 export class Modals {
   private root: HTMLElement;
@@ -159,13 +164,10 @@ export class Modals {
    * that ticks itself off as the probe loop (aiTick) sees progress.
    */
   aiSetup(st: AiStatus): void {
-    const { box, close } = this.shell("⚡ LINK A LIVE COPILOT");
+    const { box, close } = this.shell(aiSetupTitle(window.location.origin));
     const intro = document.createElement("div");
     intro.className = "modal-text dim";
-    intro.textContent =
-      "The Commons talks to the REAL GitHub Copilot through your own GitHub login — " +
-      "conversations there spend real Copilot quota. Everything below happens on YOUR machine; " +
-      "this page never sees a key. Leave this open: it updates by itself.";
+    intro.textContent = aiSetupIntro(window.location.origin);
     box.appendChild(intro);
     const list = document.createElement("div");
     list.className = "setup-list";
@@ -173,7 +175,7 @@ export class Modals {
 
     const render = (s: AiStatus): void => {
       list.textContent = "";
-      for (const step of setupSteps(s)) {
+      for (const step of setupSteps(s, window.location.origin)) {
         const row = document.createElement("div");
         row.className = `setup-step ${step.state}`;
         const head = document.createElement("div");

@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const COMPANION = "http://localhost:8731";
+const HOSTED = "https://thankful-smoke-000c8c810.4.azurestaticapps.net";
 
 type FetchStub = (url: string) => Promise<{ json: () => Promise<unknown> }>;
 
@@ -41,6 +42,23 @@ describe("ai candidates", () => {
       "",
       COMPANION,
     ]);
+  });
+
+  it("returns no candidates from a hosted origin, even with a port override", async () => {
+    const { aiCandidates } = await freshAi();
+    expect(aiCandidates("", HOSTED)).toEqual([]);
+    expect(aiCandidates("?ai=8732", HOSTED)).toEqual([]);
+  });
+
+  it.each([
+    ["http://localhost:5173"],
+    ["http://127.0.0.1:5173"],
+    ["https://localhost:5173"],
+    ["file://"],
+    ["null"],
+  ])("keeps probing on a local origin %s", async (origin) => {
+    const { aiCandidates } = await freshAi();
+    expect(aiCandidates("", origin)).not.toEqual([]);
   });
 });
 
@@ -96,6 +114,32 @@ describe("probeAi + aiChat routing", () => {
     const st = await ai.probeAi();
     expect(st).toEqual({ live: false, found: true, model: "gpt-4o-mini" });
   });
+
+  it("never fetches the companion from a hosted page", async () => {
+    stubWindow("?ai=8732", HOSTED);
+    const fetchStub = vi.fn<FetchStub>();
+    vi.stubGlobal("fetch", fetchStub);
+    const ai = await freshAi();
+
+    await expect(ai.probeAi()).resolves.toEqual({
+      live: false,
+      found: false,
+      model: "",
+    });
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
+  it("refuses live chat from a hosted page before fetching", async () => {
+    stubWindow("", HOSTED);
+    const fetchStub = vi.fn<FetchStub>();
+    vi.stubGlobal("fetch", fetchStub);
+    const ai = await freshAi();
+
+    await expect(
+      ai.aiChat([{ role: "user", content: "hello" }]),
+    ).rejects.toThrow("local companion only");
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
 });
 
 describe("setupSteps (guided-setup checklist)", () => {
@@ -123,6 +167,36 @@ describe("setupSteps (guided-setup checklist)", () => {
     expect(steps.map((s) => s.state)).toEqual(["done", "done", "done"]);
     expect(steps.flatMap((s) => s.cmds)).toEqual([]);
     expect(steps[2].detail).toContain("gpt-4o-mini");
+  });
+
+  it("hosted: replaces the companion checklist with the complete local-play steps", async () => {
+    const {
+      aiSetupIntro,
+      aiSetupTitle,
+      setupSteps,
+      REPO_URL,
+    } = await freshAi();
+    const steps = setupSteps({ live: false, found: false, model: "" }, HOSTED);
+
+    expect(steps.flatMap((step) => step.cmds)).toEqual([
+      `git clone ${REPO_URL}.git`,
+      "cd github_game",
+      "npm install",
+      "npm run build",
+      "gh auth login",
+      "node play-ai.mjs",
+    ]);
+    expect(steps.at(-1)?.detail).toContain("http://localhost:8731");
+    expect(aiSetupIntro(HOSTED)).toContain(
+      "Copilot conversations spend your own GitHub Copilot quota.",
+    );
+    expect(aiSetupIntro(HOSTED)).not.toContain("Leave this open");
+    expect(aiSetupTitle(HOSTED)).toBe(
+      "⚡ PLAY COPILOT DISTRICTS LOCALLY",
+    );
+    expect(
+      steps[0].detail,
+    ).toContain("Node 20.19+ or 22.12+");
   });
 });
 
@@ -156,5 +230,42 @@ describe("watchAi", () => {
     stop();
     await vi.advanceTimersByTimeAsync(120000);
     expect(seen).toEqual([false, true]);
+  });
+
+  it("does not fetch or schedule anything on a hosted page", async () => {
+    stubWindow("?ai=8732", HOSTED);
+    const fetchStub = vi.fn<FetchStub>();
+    vi.stubGlobal("fetch", fetchStub);
+    const ai = await freshAi();
+    const seen: boolean[] = [];
+
+    const stop = ai.watchAi((st) => seen.push(st.live));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(seen).toEqual([false]);
+    stop();
+  });
+});
+
+describe("hosted mist-gate copy", () => {
+  it("gives the full local-play sequence and quota note at the sealed gate", async () => {
+    const { aiGatePages } = await freshAi();
+    const copy = aiGatePages("Copilot Commons", HOSTED).join("\n");
+
+    for (const step of [
+      "git clone https://github.com/johnhain-msft/github_game.git",
+      "cd github_game",
+      "npm install",
+      "npm run build",
+      "gh auth login",
+      "node play-ai.mjs",
+      "http://localhost:8731",
+      "Copilot conversations spend your own GitHub Copilot quota.",
+    ]) {
+      expect(copy).toContain(step);
+    }
+    expect(copy).not.toContain("start the companion");
   });
 });

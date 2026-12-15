@@ -51,7 +51,7 @@ import {
   validateContent,
   worldOf,
 } from "../game/worlds/registry";
-import { aiStatus, watchAi } from "./ai";
+import { aiGatePages, aiStatus, isLocalAiOrigin, watchAi } from "./ai";
 import { audio } from "./audio";
 import { Hud } from "./hud";
 import { Modals } from "./modals";
@@ -137,12 +137,13 @@ export class App {
     window.addEventListener("keyup", (e) => this.onKey(e, false));
     audio.init();
     audio.play("title");
-    this.hud.setAi(false, "");
+    const localAi = isLocalAiOrigin(window.location.origin);
+    this.hud.setAi(false, "", !localAi);
     // keep probing so the companion can be started (or gh logged in) mid-game
     let aiKnown = false;
     let aiWasLive = false;
     watchAi((st) => {
-      this.hud.setAi(st.live, st.model);
+      this.hud.setAi(st.live, st.model, !localAi);
       this.modals.aiTick(st);
       if (aiKnown && st.live !== aiWasLive) {
         const aiNames = WORLDS.filter((w) => w.aiGraded)
@@ -581,11 +582,7 @@ export class App {
       if (!ai.live) {
         this.modals.dialogue(
           `🌫 ${world.name.toUpperCase()} IS MIST-SEALED`,
-          [
-            "Drifting mist seals the gate. A brass plaque reads:",
-            `"${world.name.toUpperCase()} RUNS ON A LIVE COPILOT. BRING ONE."`,
-            "The offline districts work without one. The mist is patient.",
-          ],
+          aiGatePages(world.name, window.location.origin),
           () => this.modals.aiSetup(aiStatus()),
         );
         return;
