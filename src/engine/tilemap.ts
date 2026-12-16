@@ -34,6 +34,15 @@ export interface PlacedEntity {
   index: number;
 }
 
+/**
+ * Stable save key for an entity: its tile position. Placement indexes shift
+ * whenever a map is edited (adding a district renumbered every coin on the
+ * street and hid NPCs behind stale "collected" indexes); coordinates survive.
+ */
+export function entityKey(e: { tx: number; ty: number }): string {
+  return `${e.tx},${e.ty}`;
+}
+
 export interface ParsedLevel {
   data: LevelData;
   width: number;
