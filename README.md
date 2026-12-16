@@ -201,6 +201,11 @@ npm run build    # offline single-file build → dist/index.html
 (ASCII-authored sprites, procedural backdrops, WebAudio chiptune). Saves to
 localStorage with flag-guarded migrations.
 
+Both double-click launchers serve the build at `http://localhost:8731` (the
+plain one passes `--no-ai`), so your save lives at one origin no matter how
+you start the game — opening `dist/index.html` directly still works, but a
+`file://` page keeps its own separate localStorage.
+
 Controls: **WASD/arrows** walk · **E** talk, read, enter · **M** travel map ·
 in combat, type real commands; `hint` is always free and RETREAT (or ESC)
 exits any fight — the gate waits, your XP stays.

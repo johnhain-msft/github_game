@@ -31,6 +31,10 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(ROOT, "dist");
 const PORT = Number(process.env.PTS_PORT ?? 8731);
+// --no-ai: serve the game only (no token lookup, /ai/* answers "offline").
+// The plain launcher uses this so BOTH launchers share http://localhost:PORT —
+// one origin, one localStorage, one save. file:// would be a separate silo.
+const NO_AI = process.argv.includes("--no-ai") || process.env.PTS_NO_AI === "1";
 const MODEL = process.env.PTS_MODEL ?? "gpt-4o-mini";
 const ENDPOINT = process.env.PTS_ENDPOINT ?? "https://api.githubcopilot.com/chat/completions";
 
@@ -112,14 +116,14 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (req.url === "/ai/health") {
-    const token = await ghToken();
+    const token = NO_AI ? null : await ghToken();
     res.writeHead(200, { ...cors, "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: !!token, model: MODEL, source: token ? "gh" : "none" }));
+    res.end(JSON.stringify({ ok: !!token, model: MODEL, source: token ? "gh" : NO_AI ? "disabled" : "none" }));
     return;
   }
   if (req.url === "/ai/chat" && req.method === "POST") {
     try {
-      const token = await ghToken();
+      const token = NO_AI ? null : await ghToken();
       if (!token) {
         res.writeHead(503, { ...cors, "content-type": "application/json" });
         res.end(JSON.stringify({ error: "no GitHub token — run `gh auth login` or set GITHUB_TOKEN" }));
@@ -165,6 +169,12 @@ const server = http.createServer(async (req, res) => {
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
+    if (NO_AI) {
+      // launcher flow: a server (maybe the AI one) already owns the port —
+      // same origin, same save, nothing to do. The browser tab just opened it.
+      console.log(`✓ the game is already being served at http://localhost:${PORT} — reusing it.`);
+      process.exit(0);
+    }
     console.error(`✗ port ${PORT} is already in use — another copy of play-ai.mjs (or an old game server) is running there.`);
     console.error(`  see who:       lsof -nP -iTCP:${PORT} -sTCP:LISTEN`);
     console.error(`  or use a different port:  PTS_PORT=8732 node play-ai.mjs  (then open the game with ?ai=8732)`);
@@ -175,6 +185,11 @@ server.on("error", (err) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Push to Start (AI mode) → http://localhost:${PORT}`);
-  console.log(`model: ${MODEL} via the GitHub Copilot API — Commons play uses your Copilot quota`);
+  if (NO_AI) {
+    console.log(`Push to Start (offline) → http://localhost:${PORT}`);
+    console.log(`keep this window open while you play — your save lives at this address`);
+  } else {
+    console.log(`Push to Start (AI mode) → http://localhost:${PORT}`);
+    console.log(`model: ${MODEL} via the GitHub Copilot API — Commons play uses your Copilot quota`);
+  }
 });
