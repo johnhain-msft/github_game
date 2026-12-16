@@ -99,10 +99,13 @@ export class Terminal {
         kind: "ok",
         text: `— your COPILOT is LIVE (${aiStatus().model}). Just talk to it like a person; commands still work. —`,
       });
-    this.print({
-      kind: "sys",
-      text: `— clear the objective (gold banner) to strike back. every ${ERRORS_PER_ATTACK} failed commands, IT strikes: −1 ♥. 'hint' is free. ESC retreats. —`,
-    });
+    // the rules banner teaches, then retires — veterans know how combat works
+    // (the ⚠ threat dial's tooltip keeps the attack rule discoverable forever)
+    if (save.fightsSeen <= 3)
+      this.print({
+        kind: "sys",
+        text: `— clear the objective (gold banner) to strike back. every ${ERRORS_PER_ATTACK} failed commands, IT strikes: −1 ♥. 'hint' is free. ESC retreats. —`,
+      });
     const fresh = this.newSkillsIn(def);
     if (fresh.length)
       this.print({

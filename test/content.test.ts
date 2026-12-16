@@ -12,7 +12,13 @@
 
 import { describe, expect, it } from "vitest";
 import { playEncounter } from "../src/engine/encounter";
-import { bfsPath, clearGate, createSim, step } from "../src/engine/physics";
+import {
+  bfsPath,
+  clearGate,
+  createSim,
+  killBot,
+  step,
+} from "../src/engine/physics";
 import { TILE, parseLevel } from "../src/engine/tilemap";
 import { IDLE_INPUT } from "../src/engine/types";
 import {
@@ -122,6 +128,16 @@ describe("every district level is walkable to its exit in the real sim", () => {
                 clearGate(sim, ev.index);
                 fought.push(ev.encounterId);
                 fightHappened = true;
+              }
+              if (ev.type === "botFight") {
+                // a wandering skirmisher caught the walker — beat it, move on
+                const def = ALL_ENCOUNTERS[ev.encounterId];
+                const st = playEncounter(def, def.solution);
+                expect(st.done, `skirmish ${ev.encounterId} must clear`).toBe(
+                  true,
+                );
+                killBot(sim, ev.botIndex);
+                deviated = true; // the scuffle moved things — replan
               }
               if (ev.type === "hurt") deviated = true; // knockback/respawn — replan
             }

@@ -40,6 +40,10 @@ export interface PlayerBody {
 export interface Bot {
   id: string;
   bot: string;
+  /** entity index on the map — stable handle for kill/retreat */
+  index: number;
+  /** encounter id it challenges you with on contact; none = legacy shove-bot */
+  fight: string | null;
   pos: Vec;
   dir: Vec;
   home: Vec;
@@ -138,6 +142,8 @@ export function createSim(
     .map((e, i) => ({
       id: `bot${e.index}`,
       bot: (e.spec as { bot: string }).bot,
+      index: e.index,
+      fight: (e.spec as { fight?: string }).fight ?? null,
       pos: { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 },
       dir: { ...DIRS[i % DIRS.length] },
       home: { x: e.tx * TILE + TILE / 2, y: e.ty * TILE + TILE / 2 },
@@ -318,7 +324,8 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
     p.iframes = HURT_IFRAME_STEPS;
   }
 
-  // --- bots: wander within range; touching hurts + knocks back
+  // --- bots: wander within range. A skirmisher (fight id) challenges you to
+  // terminal combat on contact; a legacy shove-bot hurts + knocks back.
   for (const b of sim.bots) {
     if (!b.alive) continue;
     if (b.turnCooldown > 0) b.turnCooldown--;
@@ -342,6 +349,18 @@ export function step(sim: Sim, input: InputSample): StepEvent[] {
       b.pos.y = ny;
     }
     if (p.iframes === 0 && overlaps(p.pos, p.w, p.h, b.pos, 11, 11)) {
+      if (b.fight) {
+        // i-frames keep the challenge from re-firing while the app opens the
+        // terminal (and give you a beat to disengage after fleeing)
+        p.iframes = HURT_IFRAME_STEPS;
+        ev.push({
+          type: "botFight",
+          encounterId: b.fight,
+          botIndex: b.index,
+          at: { ...b.pos },
+        });
+        continue;
+      }
       ev.push({ type: "hurt", at: { ...p.pos }, cause: "bot" });
       const dx = Math.sign(p.pos.x - b.pos.x) || 1;
       const dy = Math.sign(p.pos.y - b.pos.y) || 0;
@@ -668,6 +687,26 @@ function stepCompanion(sim: Sim, ev: StepEvent[]): void {
       }
     });
   }
+}
+
+/** A skirmish was won: the bot powers down for the rest of this visit. */
+export function killBot(sim: Sim, botIndex: number): void {
+  const b = sim.bots.find((x) => x.index === botIndex);
+  if (b) b.alive = false;
+}
+
+/** After fleeing a skirmish, step away from the bot (plus fresh i-frames). */
+export function retreatFromBot(sim: Sim, botIndex: number): void {
+  const b = sim.bots.find((x) => x.index === botIndex);
+  if (!b) return;
+  const p = sim.player;
+  const dx = p.pos.x - b.pos.x;
+  const dy = p.pos.y - b.pos.y;
+  if (Math.abs(dx) >= Math.abs(dy)) p.pos.x += Math.sign(dx || 1) * 22;
+  else p.pos.y += Math.sign(dy) * 22;
+  if (rectVsSolid(sim, p.pos.x, p.pos.y, p.w, p.h).hit)
+    p.pos = { ...sim.checkpoint };
+  p.iframes = HURT_IFRAME_STEPS * 2;
 }
 
 /** After fleeing a fight, step the player one tile back from the gate. */
