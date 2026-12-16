@@ -151,7 +151,7 @@ export function setupSteps(
       {
         label: "CLONE THE GAME",
         detail:
-          "Run these steps in a terminal on your own machine. You need Git, Node 20.19+ or 22.12+, and GitHub CLI. This hosted copy stays offline.",
+          "Run these steps in a terminal on your own machine. You need Git, Node 20.19+ or 22.12+, and GitHub CLI.",
         cmds: [`git clone ${REPO_URL}.git`],
         state: "now",
       },
@@ -163,14 +163,14 @@ export function setupSteps(
       },
       {
         label: "SIGN IN ONCE",
-        detail: "Use your existing GitHub account; the companion borrows this login.",
+        detail: "Use your existing GitHub account; the Copilot companion borrows this login.",
         cmds: ["gh auth login"],
         state: "todo",
       },
       {
         label: "PLAY LOCALLY",
         detail:
-          "Start the companion, then open http://localhost:8731 in your browser.",
+          "Run the command below, then open http://localhost:8731 in your browser.",
         cmds: ["node play-ai.mjs"],
         state: "todo",
       },
@@ -211,7 +211,7 @@ export function setupSteps(
 export function aiSetupIntro(origin = currentOrigin()): string {
   if (!isLocalAiOrigin(origin)) {
     return (
-      "This hosted copy never connects to a companion on your computer. " +
+      "This hosted copy stays offline and never contacts a Copilot companion on your computer. " +
       "Run the steps below locally to play the Copilot districts. " +
       "Copilot conversations spend your own GitHub Copilot quota."
     );
