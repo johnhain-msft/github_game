@@ -40,6 +40,99 @@ const FLOORS: Record<string, FloorTheme> = {
   citadel: { base: "#200f14", alt: "#1a0c10", accent: "#3a1420" },
 };
 
+/**
+ * Field hazards are diegetic, not decorative: each district's '^' tiles are a
+ * specific thing with a reason to hurt. The sprite sells it; the toast (shown
+ * on your first hit) names it; level signs explain WHY it's there.
+ */
+export interface HazardTheme {
+  sprite: string;
+  name: string;
+  /** first-hit toast, after "−1 ♥ — " */
+  toast: string;
+  /** sprites that pulse (live current, live beams) */
+  flicker?: boolean;
+}
+
+export const HAZARDS: Record<string, HazardTheme> = {
+  street: {
+    sprite: "hazvoid",
+    name: "lost-work residue",
+    toast: "lost-work residue — where unsaved changes dissolved. Walk around.",
+  },
+  versionia: {
+    sprite: "hazvoid",
+    name: "lost-work residue",
+    toast: "lost-work residue — where unsaved changes dissolved. Walk around.",
+  },
+  caves: {
+    sprite: "hazvoid",
+    name: "conflict residue",
+    toast:
+      "conflict residue — old merge markers, still corrosive. Walk around.",
+  },
+  archive: {
+    sprite: "hazvoid",
+    name: "shredded history",
+    toast:
+      "shredded history — the Eater's leavings burn to touch. Walk around.",
+  },
+  tower: {
+    sprite: "hazvolt",
+    name: "torn conduit",
+    toast: "a torn server conduit, still live. Step over the sparks — around.",
+    flicker: true,
+  },
+  penthouse: {
+    sprite: "hazvolt",
+    name: "torn conduit",
+    toast: "a torn server conduit, still live. Step over the sparks — around.",
+    flicker: true,
+  },
+  commons: {
+    sprite: "hazwet",
+    name: "coolant spill",
+    toast: "spilled model coolant — zero grip, mild frostbite. Walk around.",
+  },
+  slop: {
+    sprite: "hazgoo",
+    name: "slop runoff",
+    toast: "raw slop runoff — unreviewed output, sticky and caustic. Around!",
+  },
+  foundry: {
+    sprite: "hazslag",
+    name: "molten slag",
+    toast: "molten slag off the build line — it's a FOUNDRY. Mind the spills.",
+  },
+  spire: {
+    sprite: "hazvolt",
+    name: "live wiring",
+    toast:
+      "live wiring behind the glass walls — facilities knows. Walk around.",
+  },
+  academy: {
+    sprite: "hazwet",
+    name: "coolant spill",
+    toast: "GPU coolant spill — the mop bot is on strike. Walk around.",
+  },
+  citadel: {
+    sprite: "hazlaser",
+    name: "security beams",
+    toast: "Syndicate security beams — they do not care that you're the hero.",
+    flicker: true,
+  },
+};
+
+export function hazardTheme(backdrop: string | undefined): HazardTheme {
+  return (
+    HAZARDS[backdrop ?? "street"] ?? {
+      sprite: "spike",
+      name: "hazard",
+      toast: "spikes hurt to stand on. Walk around.",
+    }
+  );
+}
+
 export function updateCamera(cam: Camera, sim: Sim): void {
   const targetX = sim.player.pos.x - VIEW_W / 2;
   const targetY = sim.player.pos.y - VIEW_H / 2;
@@ -130,6 +223,7 @@ export function drawScene(
 ): void {
   const lvl: ParsedLevel = sim.level;
   const theme = FLOORS[lvl.data.backdrop ?? "street"] ?? FLOORS.street;
+  const hz = hazardTheme(lvl.data.backdrop);
   ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#010409";
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -187,8 +281,13 @@ export function drawScene(
         ctx.fillStyle = grad;
         ctx.fillRect(x - 8, y - 10, 32, 28);
         ctx.drawImage(renderSprite("lamppost"), x, y);
-      } else if (k === "hazard") ctx.drawImage(renderSprite("spike"), x, y);
-      else if (k === "floor2") {
+      } else if (k === "hazard") {
+        // live hazards (current, beams) pulse; residues sit still and sulk
+        if (hz.flicker)
+          ctx.globalAlpha = 0.7 + 0.3 * Math.sin(tick / 5 + tx * 2.7 + ty);
+        ctx.drawImage(renderSprite(hz.sprite), x, y);
+        ctx.globalAlpha = 1;
+      } else if (k === "floor2") {
         ctx.fillStyle = theme.accent;
         ctx.fillRect(x + 3, y + 10, 2, 2);
         ctx.fillRect(x + 9, y + 4, 2, 2);
@@ -273,26 +372,8 @@ export function drawScene(
   }
   ctx.globalAlpha = 1;
 
-  // marquee signs above labeled doors (the districts announce themselves)
-  ctx.font = "7px 'Courier New', monospace";
-  ctx.textAlign = "center";
-  for (const e of lvl.entities) {
-    if (e.spec.kind !== "door" || !e.spec.label) continue;
-    const name = e.spec.label.split(" — ")[0];
-    const x = e.tx * TILE + TILE / 2 - cx;
-    const y = e.ty * TILE - cy;
-    if (x < -80 || x > VIEW_W + 80) continue;
-    const w = Math.max(34, name.length * 5 + 8);
-    const glow = 0.75 + 0.25 * Math.sin(tick / 20 + e.index);
-    ctx.fillStyle = "#0d1117";
-    ctx.fillRect(x - w / 2, y - 14, w, 11);
-    ctx.strokeStyle = e.spec.locked ? "#6e7681" : "#e3b341";
-    ctx.globalAlpha = e.spec.locked ? 0.7 : glow;
-    ctx.strokeRect(x - w / 2 + 0.5, y - 13.5, w - 1, 10);
-    ctx.fillStyle = e.spec.locked ? "#6e7681" : "#e3b341";
-    ctx.fillText(e.spec.locked ? `🔒${name}` : name, x, y - 5.5);
-    ctx.globalAlpha = 1;
-  }
+  // door marquees + nametags render on the crisp overlay (drawCrispText) —
+  // real letters at device resolution, not 7px smudges scaled by pixelation
 
   // quest beacons: a bouncing golden “!” over the current objective's entity,
   // drawn above marquees so “where do I go?” always has a visible answer
@@ -302,11 +383,19 @@ export function drawScene(
     for (const e of lvl.entities) {
       if (!extras.markers.has(e.index)) continue;
       if (sim.used.has(e.index) || sim.cleared.has(e.index)) continue;
-      const x = e.tx * TILE + TILE / 2 - cx;
-      const y = e.ty * TILE - cy;
-      if (x < -TILE || x > VIEW_W + TILE || y < -TILE || y > VIEW_H + TILE)
-        continue;
-      const hop = e.spec.kind === "door" && e.spec.label ? 16 : 4;
+      let x = e.tx * TILE + TILE / 2 - cx;
+      let y = e.ty * TILE - cy;
+      // off-screen objective: pin the beacon to the screen edge and point at
+      // it — "follow the gold !" must never describe something invisible
+      const off = x < 0 || x > VIEW_W || y < 16 || y > VIEW_H;
+      const tx = x;
+      const ty = y;
+      let hop = e.spec.kind === "door" && e.spec.label ? 16 : 4;
+      if (off) {
+        x = Math.max(12, Math.min(VIEW_W - 12, x));
+        y = Math.max(30, Math.min(VIEW_H - 8, y));
+        hop = 4;
+      }
       const bob = Math.round(Math.sin(tick / 9) * 2);
       ctx.fillStyle = "#0d1117";
       ctx.fillRect(x - 4, y - hop - 12 + bob, 9, 11);
@@ -314,6 +403,18 @@ export function drawScene(
       ctx.strokeRect(x - 3.5, y - hop - 11.5 + bob, 8, 10);
       ctx.fillStyle = "#e3b341";
       ctx.fillText("!", x + 0.5, y - hop - 4 + bob);
+      if (off) {
+        // chevron on the box's rim, aimed at the true target position
+        const a = Math.atan2(ty - y, tx - x);
+        const bx = x + 0.5 + Math.cos(a) * 9;
+        const by = y - hop - 6.5 + bob + Math.sin(a) * 9;
+        ctx.beginPath();
+        ctx.moveTo(bx + Math.cos(a) * 4, by + Math.sin(a) * 4);
+        ctx.lineTo(bx + Math.cos(a + 2.5) * 3, by + Math.sin(a + 2.5) * 3);
+        ctx.lineTo(bx + Math.cos(a - 2.5) * 3, by + Math.sin(a - 2.5) * 3);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 
@@ -354,15 +455,6 @@ export function drawScene(
       ctx.drawImage(img, 0, 0);
       ctx.restore();
     } else ctx.drawImage(img, x, y);
-    // name tag, marquee-plate style
-    ctx.font = "6px 'Courier New', monospace";
-    ctx.textAlign = "center";
-    const tag = c.spec.name.slice(0, 12).toUpperCase();
-    const w = tag.length * 4 + 6;
-    ctx.fillStyle = "rgba(13, 17, 23, 0.8)";
-    ctx.fillRect(x + 8 - w / 2, y - 7, w, 7);
-    ctx.fillStyle = "#39c5cf";
-    ctx.fillText(tag, x + 8, y - 1.5);
   }
 
   // the Dev (blink during i-frames). Walking: torso bob + alternating 1px leg
@@ -404,6 +496,77 @@ export function drawScene(
       ctx.drawImage(img, 0, 0, 16, 8, px, py + breath, 16, 8);
       ctx.drawImage(img, 0, 8, 16, 8, px, py + 8, 16, 8);
     }
+  }
+
+  ctx.restore();
+}
+
+const UI_FONT = `'Courier New', ui-monospace, Menlo, monospace`;
+
+/**
+ * Text layer at device resolution. The game canvas is 480x270 pixels stretched
+ * across the screen — any letters drawn there come out as 8-bit smudges. Door
+ * marquees and the companion's nametag matter enough to be readable, so they
+ * render on a second canvas that shares the game canvas's CSS box but keeps
+ * its native pixel density. World→screen: (world - cam) * scale.
+ */
+export function drawCrispText(
+  ctx: CanvasRenderingContext2D,
+  sim: Sim,
+  cam: Camera,
+  tick: number,
+  shake: number,
+): void {
+  const s = ctx.canvas.width / VIEW_W;
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  ctx.save();
+  if (shake > 0)
+    // track the scene's shake so plates stay glued to their doors
+    ctx.translate(
+      Math.sin(tick * 1.7) * shake * s,
+      Math.cos(tick * 2.3) * shake * 0.6 * s,
+    );
+  const cx = Math.round(cam.x);
+  const cy = Math.round(cam.y);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  // marquee plates above labeled doors (the districts announce themselves)
+  ctx.font = `bold ${Math.max(9, Math.round(4.6 * s))}px ${UI_FONT}`;
+  for (const e of sim.level.entities) {
+    if (e.spec.kind !== "door" || !e.spec.label) continue;
+    const name = e.spec.label.split(" — ")[0];
+    const x = (e.tx * TILE + TILE / 2 - cx) * s;
+    const y = (e.ty * TILE - cy) * s;
+    if (x < -120 * (s / 3) || x > ctx.canvas.width + 120 * (s / 3)) continue;
+    const text = e.spec.locked ? `🔒 ${name}` : name;
+    const tw = ctx.measureText(text).width;
+    const w = Math.max(34 * s, tw + 10 * s);
+    const h = 11 * s;
+    const glow = 0.75 + 0.25 * Math.sin(tick / 20 + e.index);
+    ctx.fillStyle = "#0d1117";
+    ctx.fillRect(x - w / 2, y - 14 * s, w, h);
+    ctx.strokeStyle = e.spec.locked ? "#6e7681" : "#e3b341";
+    ctx.lineWidth = Math.max(1, s / 2);
+    ctx.globalAlpha = e.spec.locked ? 0.7 : glow;
+    ctx.strokeRect(x - w / 2, y - 14 * s, w, h);
+    ctx.fillStyle = e.spec.locked ? "#8b949e" : "#e3b341";
+    ctx.fillText(text, x, y - 14 * s + h / 2 + s * 0.3);
+    ctx.globalAlpha = 1;
+  }
+
+  // the companion's nametag
+  if (sim.companion) {
+    const c = sim.companion;
+    ctx.font = `${Math.max(8, Math.round(3.8 * s))}px ${UI_FONT}`;
+    const tag = c.spec.name.slice(0, 12).toUpperCase();
+    const x = (c.pos.x - cx) * s;
+    const y = (c.pos.y - 9 - cy) * s;
+    const tw = ctx.measureText(tag).width;
+    ctx.fillStyle = "rgba(13, 17, 23, 0.8)";
+    ctx.fillRect(x - tw / 2 - 3 * s * 0.5, y - 7 * s, tw + 3 * s, 6.5 * s);
+    ctx.fillStyle = "#39c5cf";
+    ctx.fillText(tag, x, y - 7 * s + 3.4 * s);
   }
 
   ctx.restore();

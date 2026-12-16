@@ -327,6 +327,14 @@ export function validateContent(): string[] {
         );
       if (e.spec.kind === "bot" && !BOT_KINDS.includes(e.spec.bot))
         problems.push(`level ${level.id}: unknown bot kind '${e.spec.bot}'`);
+      if (
+        e.spec.kind === "bot" &&
+        e.spec.fight &&
+        !ALL_ENCOUNTERS[e.spec.fight]
+      )
+        problems.push(
+          `level ${level.id}: bot skirmish '${e.spec.fight}' unknown`,
+        );
       if (e.spec.kind === "door" && !DOOR_TARGETS.includes(e.spec.target))
         problems.push(
           `level ${level.id}: unknown door target '${e.spec.target}'`,
@@ -394,9 +402,13 @@ export function validateContent(): string[] {
             `encounter ${enc.id}/${o.id}: credit '${c}' matches no solution line`,
           );
     }
+    // "placed" = reachable in play: behind a gate char OR carried by a
+    // wandering skirmisher bot (fight id)
     const placed = Object.values(ALL_LEVELS).some((l) =>
       Object.values(l.legend).some(
-        (s) => s.kind === "encounter" && s.encounterId === enc.id,
+        (s) =>
+          (s.kind === "encounter" && s.encounterId === enc.id) ||
+          (s.kind === "bot" && s.fight === enc.id),
       ),
     );
     if (!placed) problems.push(`encounter ${enc.id}: not placed in any level`);

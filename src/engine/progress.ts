@@ -67,6 +67,8 @@ export interface SaveData {
   clearedGates: Record<string, string[]>;
   /** levelId -> coin "tx,ty" keys collected. Coins exist ONCE — no respawn farming */
   coinsTaken: Record<string, string[]>;
+  /** total terminal fights entered — the combat-rules banner retires after a few */
+  fightsSeen: number;
   flags: Record<string, boolean>;
   sound: boolean;
   seenIntro: boolean;
@@ -94,6 +96,7 @@ export function newSave(): SaveData {
     trophies: {},
     clearedGates: {},
     coinsTaken: {},
+    fightsSeen: 0,
     flags: {},
     sound: true,
     seenIntro: false,
@@ -138,6 +141,7 @@ export function migrateSave(raw: unknown): SaveData {
   // numeric entries that reach this point are stale and must be dropped.
   s.clearedGates = coordMapOnly(r.clearedGates);
   s.coinsTaken = coordMapOnly(r.coinsTaken);
+  s.fightsSeen = typeof r.fightsSeen === "number" ? r.fightsSeen : 0;
   s.v = SAVE_V;
   return s;
 }

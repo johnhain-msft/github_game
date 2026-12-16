@@ -4,6 +4,8 @@ import {
   bfsPath,
   clearGate,
   createSim,
+  killBot,
+  retreatFromBot,
   step,
   type Sim,
 } from "../src/engine/physics";
@@ -100,6 +102,37 @@ describe("top-down movement", () => {
       1,
     );
     expect(sim.checkpoint.x).toBeGreaterThan(sim.level.spawn.x);
+  });
+
+  it("a skirmisher bot (fight id) challenges on contact instead of hurting", () => {
+    const data = lvl(["#########", "#P....b.#", "#.......#", "#########"], {
+      b: { kind: "bot", bot: "buggle", range: 2, fight: "v-skirmish-recon" },
+    });
+    const sim = createSim(parseLevel(data), [], 7);
+    const evs = runSteps(sim, 600, { right: true });
+    const fight = evs.find((e) => e.type === "botFight");
+    expect(fight).toBeDefined();
+    expect((fight as { encounterId: string }).encounterId).toBe(
+      "v-skirmish-recon",
+    );
+    // a challenger never shoves — no bot-hurt events from it
+    expect(evs.some((e) => e.type === "hurt" && e.cause === "bot")).toBe(false);
+    // winning powers it down: no more challenges, walk right past
+    killBot(sim, (fight as { botIndex: number }).botIndex);
+    const after = runSteps(sim, 600, { right: true });
+    expect(after.some((e) => e.type === "botFight")).toBe(false);
+  });
+
+  it("fleeing a skirmish steps you away with fresh i-frames", () => {
+    const data = lvl(["#########", "#P....b.#", "#.......#", "#########"], {
+      b: { kind: "bot", bot: "buggle", range: 2, fight: "v-skirmish-recon" },
+    });
+    const sim = createSim(parseLevel(data), [], 7);
+    const evs = runSteps(sim, 600, { right: true });
+    const fight = evs.find((e) => e.type === "botFight")!;
+    const idx = (fight as { botIndex: number }).botIndex;
+    retreatFromBot(sim, idx);
+    expect(sim.player.iframes).toBeGreaterThan(0);
   });
 
   it("bots wander deterministically by seed and hurt on contact", () => {
