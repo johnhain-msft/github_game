@@ -63,16 +63,16 @@ export interface SaveData {
   modulesUnlocked: ModuleId[];
   guiUnlocked: string[];
   trophies: Record<string, TrophyData>;
-  /** levelId -> cleared encounter entity indexes (gates stay open on re-entry) */
-  clearedGates: Record<string, number[]>;
-  /** levelId -> coin entity indexes collected. Coins exist ONCE — no respawn farming */
-  coinsTaken: Record<string, number[]>;
+  /** levelId -> cleared encounter "tx,ty" keys (gates stay open on re-entry) */
+  clearedGates: Record<string, string[]>;
+  /** levelId -> coin "tx,ty" keys collected. Coins exist ONCE — no respawn farming */
+  coinsTaken: Record<string, string[]>;
   flags: Record<string, boolean>;
   sound: boolean;
   seenIntro: boolean;
 }
 
-export const SAVE_V = 5;
+export const SAVE_V = 6;
 
 export function newSave(): SaveData {
   return {
@@ -132,8 +132,28 @@ export function migrateSave(raw: unknown): SaveData {
   s.skillCards = Array.isArray(r.skillCards) ? r.skillCards : [];
   s.companion = { ...base.companion, ...r.companion };
   s.modulesUnlocked = Array.isArray(r.modulesUnlocked) ? r.modulesUnlocked : [];
+  // v5 -> v6: coins/gates are keyed by "tx,ty" instead of placement index —
+  // indexes shift when a map is edited and ended up hiding the wrong entities.
+  // The game layer (loadSave) converts salvageable indexes beforehand; any
+  // numeric entries that reach this point are stale and must be dropped.
+  s.clearedGates = coordMapOnly(r.clearedGates);
+  s.coinsTaken = coordMapOnly(r.coinsTaken);
   s.v = SAVE_V;
   return s;
+}
+
+/** keep only "tx,ty" string entries; legacy numeric indexes are dropped */
+function coordMapOnly(m: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!m || typeof m !== "object") return out;
+  for (const [level, keys] of Object.entries(m)) {
+    if (!Array.isArray(keys)) continue;
+    const coords = keys.filter(
+      (k): k is string => typeof k === "string" && /^\d+,\d+$/.test(k),
+    );
+    if (coords.length) out[level] = coords;
+  }
+  return out;
 }
 
 // ---------- rewards: cosmetics (worn) + decor (placed in your room) ----------

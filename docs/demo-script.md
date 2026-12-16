@@ -1,84 +1,114 @@
-# Demo script — GitHub Golden Path Workbench (~4 min)
+# Demo script — GitHub Golden Path Workbench (v5, ~3:56 of a 5:00 cap)
 
-Shot list + narration for the submission video. Recording: Playwright-driven
-browser at 1280×800, ffmpeg capture, voiceover overlaid per segment.
+Shot list + narration for the submission video (`docs/submission-demo.mp4`).
+Game segments are a live Playwright-driven session (real game audio, narration
+sidechain-ducks the bed); Workbench segments are real repo artifacts
+pan-scrolled on screen; voiceover is edge-tts en-US-AndrewNeural.
 
-## Shot 1 — the problem (title card over repo README, ~25s)
+## Shot 1 — the problem (slide, 11s) — s1
 
-> Finding a governance gap is only the beginning. A CSA still has to explain
-> the target state, help stakeholders decide, give them a safe place to
-> practice, name an accountable owner, and prove the change worked — usually
-> by rebuilding slides, scripts, and labs from scratch. The Golden Path
-> Workbench packages all of that into reusable modules — and makes the safe
-> place to practice genuinely fun.
+> Every governance engagement starts the same way. A gap. A worried platform
+> team. And a Cloud Solution Architect rebuilding the same slides, the same
+> labs, the same checklists, from scratch. Again. So we asked a different
+> question. What if the safest place to practice GitHub governance was a
+> place people actually wanted to be?
 
-## Shot 2 — the module format (scroll modules/rulesets/, ~40s)
+## Shot 2 — game title glimpse (live game, ~11s)
 
-Show `modules/README.md` contract table, then `rulesets/04-decision-framework.md`
-(Default vs Adaptable tags), then `06-reference-code/create-ruleset.sh`
-(placeholders + typed confirmation gate).
+No narration; s1 finishes over the title screen.
 
-> Each governance domain is one self-contained module: sixteen deliverables,
-> one file each. Every choice is tagged Default or Adaptable — there is no
-> universal correct configuration. Reference code ships with placeholders
-> and explicit approval gates: blueprint, not deployment.
+## Shot 3 — what the Workbench IS (logo slide + two-pane slide, ~24s) — s2
 
-## Shot 3 — the contract linter (terminal: npm test, ~20s)
+Logo slide (no more "featuring Push to Start"), then the two-layer
+architecture slide: THE WORKBENCH (modules, decision frameworks, reference
+code, 46-test contract linter, action-plan exporter) vs PUSH TO START (the
+hands-on lab). Bottom line: "practice in the game → ship from the Workbench."
 
-Run `npx vitest run test/modules.test.ts` — green scoreboard scrolls.
+> This is the GitHub Golden Path Workbench, and it is two things. The
+> Workbench itself is the part a CSA reuses: self-contained governance
+> modules, with decision frameworks, reference scripts, a contract linter,
+> and an action-plan exporter. And inside it, the hands-on lab where teams
+> practice those decisions safely, is a game. This... is Push to Start.
 
-> A CI contract linter gates every module on all sixteen deliverables, plus
-> guardrails: no customer data, no secrets, approval-gated scripts. Adding a
-> third module is one folder and one list entry — the engine never changes.
+## Shot 4 — DevTown (live game, ~17s) — s3
 
-## Shot 4 — the Governance Gauntlet: rulesets lab (game, ~75s)
+> This is DevTown. Every district is a course, every level is a lab, and
+> every enemy is a governance failure with a health bar. Forty-two levels of
+> real git, GitHub administration, and Copilot governance, fully client-side.
+> Zero accounts, zero risk, and no AI needed for the governance curriculum.
 
-New game → walk to the Foundry → the Gatehouse (Gate Crasher). Play the
-solution: `gh repo view dockyard` (classic protection revealed) → CODEOWNERS
-→ `gh ruleset create` → bounce the PR → review as mona → merge →
-`gh ruleset bypass main release-bot --reason "hotfix window" --until 7` →
-`gh ruleset list`.
+## Shot 5 — rulesets lab: the Gatehouse (live game, ~49s) — s4
 
-> The hands-on lab is a game — one hundred percent client-side, no accounts,
-> no AI, zero risk to real orgs. The Gatehouse teaches rulesets the way the
-> field hits them: a legacy classic protection to migrate, CODEOWNERS made
-> law, a PR that bounces off the gate you built — and exception governance:
-> a bypass actor with a name, a written reason, and an expiry date. Where
-> the simulation simplifies, a dim "sim" line names the real-world path.
+> Act Two: the Foundry, where the rulesets module is a boss fight. The
+> terminal IS the combat: the gold banner is your current objective, mistakes
+> cost hearts, and hints are free. We survey the OLD gate first. Classic
+> branch protection: invisible, single-layer. We declare CODEOWNERS, then
+> make it law with a ruleset. And when we try to merge our own pull request?
+> BOUNCED. Even admins go through the gate. Then the part most engagements
+> skip: a bypass actor with a name, a written reason, and a seven day expiry.
+> And wherever the simulation simplifies, an on-screen note names the real
+> GitHub path, so the lesson transfers on Monday.
 
-## Shot 5 — Copilot governance lab (game: the Spire Boardroom, ~50s)
+(The closing line was reworded in v5 — the previous "a dim sim line" read as
+"dim sum" in TTS.)
 
-Play s-copilotgov: policy → public-code blocked → seats by name →
-`gh budget set 100 --alert 80` → `gh budget owner mona` → `gh budget status`
-(ALERT fires) → `gh attest record copilot-aup --owner mona`.
+## Shot 6 — Copilot governance: the Spire boardroom (live game, ~33s) — s5
 
-> Copilot governance, same treatment: policy before seats, seats by name —
-> then money. A budget threshold with a named spend owner, an escalation
-> path written down before the alert fires. And the part APIs can't prove —
-> responsible-use communication — lands in an Owner Attestation Ledger,
-> signed by a person.
+> The Spire boardroom: Copilot governance, in the right order. WHO gets it is
+> policy. Selected teams: decided once, auditable forever. The public code
+> boundary: blocked. Seats go to names. Then the money: a budget, an eighty
+> percent alert, and a named spend owner. Premium requests hit eighty-seven
+> percent, and the alert fires BEFORE the invoice does. Last, the evidence no
+> API can collect. The responsible-use message went out, so the owner signs
+> the Attestation Ledger. Configuration you can diff. Conduct, you attest.
 
-## Shot 6 — the exporter (trophy shelf, ~30s)
+## Shot 7 — the exporter (live game: trophy shelf + action-plan slide, ~23s) — s6
 
-Open trophy shelf → the Gatehouse trophy → REVIEW → EXPORT ACTION PLAN →
-show the downloaded markdown.
+> Every cleared lab is a graded trophy with its full command transcript. One
+> click, and it becomes a Governance Action Plan. Sandbox verified commands
+> with your org placeholders. A before and after verification checklist. And
+> an ownership block. An owner. A next step. A verification method. The three
+> things every engagement should end with.
 
-> Every cleared lab is a graded trophy with its full command transcript —
-> and one click turns it into a Governance Action Plan: sandbox-verified
-> commands with your-org placeholders, a before-and-after verification
-> checklist, and an ownership block. An owner, a next step, and a
-> verification method — the three things every engagement should end with.
+## Shot 8 — the Workbench, demoed for real (~52s) — s7
 
-## Shot 7 — close (README + modules side by side, ~15s)
+New in v5: replaces the static slide montage. Four live pans over real repo
+artifacts:
 
-> Two launch modules, a contract that keeps them honest, a lab anyone can
-> run, and an action plan at the end. The next CSA starts from a reviewed
-> foundation — not from scratch. GitHub Golden Path Workbench.
+1. `modules/README.md` — the 16-deliverable contract table (~16s)
+2. `modules/rulesets/04-decision-framework.md` — the D1–D11 decision table
+   with Default/Adaptable tags (~11s)
+3. `modules/rulesets/06-reference-code/create-ruleset.sh` — SANDBOX ONLY
+   banner, placeholder refusal, typed confirmation gate (~10s)
+4. terminal: `npx vitest run test/modules.test.ts` — the real 46-test run,
+   holds on "Tests 46 passed (46)" (~15s)
+
+> And here is the Workbench itself — the half built for reuse. It lives in
+> the repo, not in the game. Each governance domain is one self-contained
+> module: all sixteen required deliverables, one file each. The decision
+> framework scripts the customer session, every choice tagged Default or
+> Adaptable, because there is no universal correct configuration. Reference
+> code ships with your-org placeholders and typed approval gates: blueprint,
+> not deployment. And none of it runs on the honor system. A contract linter
+> in CI, forty-six tests, makes an incomplete module unshippable. Adding a
+> third module is one folder and one list entry. The game is where customers
+> practice. The Workbench is what the next CSA ships.
+
+## Shot 9 — close (end slide, ~16s) — s8
+
+> A CSA who never met the authors can run the decision session, deliver the
+> lab, and walk out with proof. That's the GitHub Golden Path Workbench.
+> Blueprint, not deployment. Fun, not friction. Ready? Push to start.
 
 ## Recording notes
 
-- Game segments: drive via Playwright MCP (force clicks, 18px interact
-  reach), capture segments separately, `ffmpeg concat` + `amix` narration.
-- Voiceover: per-shot audio files; pad video segments to narration length.
-- Keep the AI HUD dot out of frame-story: these labs run with Copilot OFF
-  to reinforce "no AI required."
+- Game segments reuse the v4 one-session live capture (`.playwright-mcp/rec/`,
+  segments in `.playwright-mcp/build4/`); Workbench pans are full-page
+  screenshots of `.playwright-mcp/wb/*.html` (real file contents) scrolled
+  with an ffmpeg crop pan at 70–115 px/s.
+- Assembler: `.playwright-mcp/build5/assemble.py` (segment table, vo offsets,
+  sidechain duck 0.012/12, vo bus ×1.25, limiter 0.95).
+- Narration texts + regeneration: `.playwright-mcp/build5/gen_vo.py`
+  (edge-tts rate-limits bursts — it retries with 22s backoff).
+- Keep the AI HUD dot out of frame-story: labs run with Copilot OFF — no AI
+  needed for the governance curriculum; the live Copilot act is optional.

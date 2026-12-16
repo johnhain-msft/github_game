@@ -26,7 +26,7 @@ import {
   type SaveData,
   type TrophyData,
 } from "../engine/progress";
-import { parseLevel } from "../engine/tilemap";
+import { entityKey, parseLevel } from "../engine/tilemap";
 import { IDLE_INPUT, type InputSample, type StepEvent } from "../engine/types";
 import { cosmeticById, decorById, rewardsForLevel } from "../game/rewards";
 import { MODULES } from "../engine/agents";
@@ -251,14 +251,26 @@ export class App {
             .filter((d): d is NonNullable<typeof d> => !!d)
             .map((d) => ({ x: d.at.tx * 16 + 8, y: d.at.ty * 16 + 8 }))
         : [];
+    // saves key coins/gates by "tx,ty" (stable across map edits); the sim
+    // speaks placement indexes. Translate here, kind-guarded, so a stale key
+    // can only ever match the thing it originally meant.
+    const indexesFor = (keys: string[] | undefined, kind: string): number[] =>
+      (keys ?? [])
+        .map(
+          (k) =>
+            parsed.entities.find(
+              (e) => e.spec.kind === kind && entityKey(e) === k,
+            )?.index,
+        )
+        .filter((n): n is number => n !== undefined);
     this.sim = createSim(
       parsed,
-      this.save.clearedGates[id] ?? [],
+      indexesFor(this.save.clearedGates[id], "encounter"),
       levelSeed(id),
       {
         speedMul: hasPower(this.save, "dash") ? 1.15 : 1,
         magnet: hasPower(this.save, "magnet"),
-        takenCoins: this.save.coinsTaken[id] ?? [],
+        takenCoins: indexesFor(this.save.coinsTaken[id], "coin"),
         companion,
         tidySpots,
       },
@@ -299,6 +311,13 @@ export class App {
       }
     }
     this.persist();
+  }
+
+  /** record a collected coin under its stable "tx,ty" key */
+  private noteCoinTaken(index: number): void {
+    const e = this.sim?.level.entities.find((x) => x.index === index);
+    if (!e) return;
+    (this.save.coinsTaken[this.levelId] ??= []).push(entityKey(e));
   }
 
   private refreshMarkers(): void {
@@ -420,7 +439,7 @@ export class App {
       case "coin":
         this.save.coins++;
         this.save.xp += 2;
-        (this.save.coinsTaken[this.levelId] ??= []).push(ev.index);
+        this.noteCoinTaken(ev.index);
         this.persist();
         audio.sfx("coin");
         this.float("+◉", ev.at.x, ev.at.y);
@@ -428,7 +447,7 @@ export class App {
       case "companionCoin":
         // the agent did the legwork: coin value, no XP — practice stays yours
         this.save.coins++;
-        (this.save.coinsTaken[this.levelId] ??= []).push(ev.index);
+        this.noteCoinTaken(ev.index);
         this.persist();
         audio.sfx("coin");
         this.float("+◉", ev.at.x, ev.at.y);
@@ -684,7 +703,10 @@ export class App {
     noteMastery(this.save, st.creditEarned);
     for (const c of st.creditEarned) this.run.lessons.add(c);
     clearGate(sim, entityIndex);
-    this.save.clearedGates[this.levelId] = [...sim.cleared];
+    this.save.clearedGates[this.levelId] = [...sim.cleared]
+      .map((i) => sim.level.entities.find((e) => e.index === i))
+      .filter((e): e is NonNullable<typeof e> => !!e)
+      .map(entityKey);
     audio.play(ALL_LEVELS[this.levelId].music ?? "world");
     const after = levelForXp(this.save.xp);
     if (after > before) {
