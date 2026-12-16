@@ -107,8 +107,9 @@ export const ACT_INTROS: Record<number, string[]> = {
 export const HOW_TO_PLAY: string[] = [
   "MOVE  WASD or arrow keys (hold two for diagonals)",
   "USE   E — doors, signs, people · MAP  M — travel anywhere you've been",
-  "FIGHT  walk into a Syndicate agent and the terminal opens. Type real commands.",
-  "DAMAGE  outside: touching patrol bots or spikes costs −1 ♥. In fights: every 3rd failed command, the enemy strikes for −1 ♥.",
+  "FIGHT  walk into a Syndicate agent — or let a wandering bot catch you — and the terminal opens. Type real commands.",
+  "DAMAGE  outside: district hazards (slag, residue, live wires…) cost −1 ♥ to stand on. In fights: every 3rd failed command, the enemy strikes for −1 ♥.",
+  "BOTS  wandering bots pick quick skirmish fights. Win and they power down for the visit; flee and they let you disengage.",
   "HINTS  'hint' in any fight is free — and a skill you've never used comes with its walkthrough open (look for ✎).",
   "LOSING a fight just restarts it, fresh hearts, no XP lost. Losing is a lesson.",
   "COINS  each coin exists once — no respawn farming. Spend wisely at the merchant stand.",

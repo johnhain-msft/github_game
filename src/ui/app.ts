@@ -9,6 +9,8 @@ import {
   DT,
   clearGate,
   createSim,
+  killBot,
+  retreatFromBot,
   retreatFromGate,
   step,
   type Sim,
@@ -55,7 +57,15 @@ import { aiStatus, watchAi } from "./ai";
 import { audio } from "./audio";
 import { Hud } from "./hud";
 import { Modals } from "./modals";
-import { VIEW_H, VIEW_W, drawScene, updateCamera, type Camera } from "./render";
+import {
+  VIEW_H,
+  VIEW_W,
+  drawCrispText,
+  drawScene,
+  hazardTheme,
+  updateCamera,
+  type Camera,
+} from "./render";
 import { Terminal } from "./terminal";
 
 interface RunStats {
@@ -76,6 +86,9 @@ export class App {
   save: SaveData;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  /** device-resolution text layer over the pixel canvas (readable marquees) */
+  private labelCanvas: HTMLCanvasElement;
+  private lctx: CanvasRenderingContext2D;
   private sim: Sim | null = null;
   private cam: Camera = { x: 0, y: 0 };
   private keys = new Set<string>();
@@ -109,6 +122,10 @@ export class App {
     this.canvas.id = "game-canvas";
     stage.appendChild(this.canvas);
     this.ctx = this.canvas.getContext("2d")!;
+    this.labelCanvas = document.createElement("canvas");
+    this.labelCanvas.id = "label-canvas";
+    stage.appendChild(this.labelCanvas);
+    this.lctx = this.labelCanvas.getContext("2d")!;
     this.hud = new Hud(
       stage,
       () => this.openMap(),
@@ -399,6 +416,7 @@ export class App {
       }
     }
     if (this.sim) {
+      const shake = this.reducedMotion ? 0 : this.shake;
       drawScene(
         this.ctx,
         this.sim,
@@ -412,8 +430,17 @@ export class App {
           markers: this.markers,
         },
         this.tick,
-        this.reducedMotion ? 0 : this.shake,
+        shake,
       );
+      // text layer: match the pixel canvas's CSS box at native resolution
+      const dpr = window.devicePixelRatio || 1;
+      const lw = Math.round(this.canvas.clientWidth * dpr);
+      const lh = Math.round(this.canvas.clientHeight * dpr);
+      if (this.labelCanvas.width !== lw || this.labelCanvas.height !== lh) {
+        this.labelCanvas.width = lw;
+        this.labelCanvas.height = lh;
+      }
+      drawCrispText(this.lctx, this.sim, this.cam, this.tick, shake);
       this.hud.update(
         this.save,
         this.hearts,
@@ -463,7 +490,7 @@ export class App {
       }
       case "companionAlert":
         audio.sfx("sign");
-        this.toast("🤖 ⚠ patrol bot ahead — steer wide");
+        this.toast("🤖 ⚠ Syndicate skirmisher ahead — fight it or steer wide");
         break;
       case "companionTidy":
         audio.sfx("checkpoint");
@@ -473,18 +500,22 @@ export class App {
         audio.sfx("checkpoint");
         this.toast("checkpoint ✓");
         break;
-      case "hurt":
+      case "hurt": {
         this.hearts--;
         this.run.heartsLost++;
         this.shake = this.reducedMotion ? 0 : 5;
         audio.sfx("hurt");
-        // the first overworld hit explains itself — damage is never a mystery
-        if (!this.save.flags.hint_hurt) {
-          this.save.flags.hint_hurt = true;
+        // the first hit from each hazard KIND explains itself — damage is
+        // never a mystery, and every district's hazard has its own reason
+        const hzt = hazardTheme(ALL_LEVELS[this.levelId].backdrop);
+        const hintKey =
+          ev.cause === "bot" ? "hint_hurt_bot" : `hint_hurt_${hzt.sprite}`;
+        if (!this.save.flags[hintKey]) {
+          this.save.flags[hintKey] = true;
           this.toast(
             ev.cause === "bot"
               ? "−1 ♥ — patrol bots sting on touch. Steer around them."
-              : "−1 ♥ — spikes hurt to stand on. Walk around.",
+              : `−1 ♥ — ${hzt.toast}`,
           );
         }
         if (this.hearts <= 0) {
@@ -492,6 +523,10 @@ export class App {
           sim.player.pos = { ...sim.checkpoint };
           this.hearts = maxHearts(this.save);
         }
+        break;
+      }
+      case "botFight":
+        this.openBotFight(ev.encounterId, ev.botIndex);
         break;
       case "sign":
         audio.sfx("sign");
@@ -645,13 +680,30 @@ export class App {
       this.modals.dialogue("⛔ NOT YET", [gate]);
       return;
     }
+    this.startFight(def, { kind: "gate", index: entityIndex });
+  }
+
+  /** a wandering Syndicate bot caught you — field skirmish, win = it powers down */
+  openBotFight(encounterId: string, botIndex: number): void {
+    if (this.terminal.isOpen || this.modals.isOpen) return;
+    const def = ALL_ENCOUNTERS[encounterId];
+    if (!def || !this.sim) return;
+    this.startFight(def, { kind: "bot", index: botIndex });
+  }
+
+  private startFight(
+    def: (typeof ALL_ENCOUNTERS)[string],
+    target: { kind: "gate" | "bot"; index: number },
+  ): void {
     this.keys.clear(); // drop held movement — walking in mustn't mean walking back in
+    this.save.fightsSeen++; // the rules banner retires after the first few
+    this.persist();
     this.terminal.open(
       def,
       maxHearts(this.save),
       this.save,
       (result) => {
-        this.encounterDone(result.won, result.state, entityIndex);
+        this.encounterDone(result.won, result.state, target);
       },
       (st, onEdited) => {
         // mid-fight card editing: the roster IS the puzzle in roster lessons
@@ -668,14 +720,15 @@ export class App {
   private encounterDone(
     won: boolean,
     st: EncounterState,
-    entityIndex: number,
+    target: { kind: "gate" | "bot"; index: number },
   ): void {
     const sim = this.sim!;
     this.run.hintsUsed += st.hintsUsed;
     this.run.heartsLost += this.terminal.heartsLost;
     this.run.transcript.push(`— vs ${st.def.enemy.name} —`, ...st.transcript);
     if (!won) {
-      retreatFromGate(sim, entityIndex);
+      if (target.kind === "gate") retreatFromGate(sim, target.index);
+      else retreatFromBot(sim, target.index);
       audio.play(ALL_LEVELS[this.levelId].music ?? "world");
       return;
     }
@@ -702,11 +755,17 @@ export class App {
     this.save.xp += st.xpEarned;
     noteMastery(this.save, st.creditEarned);
     for (const c of st.creditEarned) this.run.lessons.add(c);
-    clearGate(sim, entityIndex);
-    this.save.clearedGates[this.levelId] = [...sim.cleared]
-      .map((i) => sim.level.entities.find((e) => e.index === i))
-      .filter((e): e is NonNullable<typeof e> => !!e)
-      .map(entityKey);
+    if (target.kind === "gate") {
+      clearGate(sim, target.index);
+      this.save.clearedGates[this.levelId] = [...sim.cleared]
+        .map((i) => sim.level.entities.find((e) => e.index === i))
+        .filter((e): e is NonNullable<typeof e> => !!e)
+        .map(entityKey);
+    } else {
+      // skirmish won: the bot powers down for the rest of this visit
+      killBot(sim, target.index);
+      this.float("✓", sim.player.pos.x, sim.player.pos.y);
+    }
     audio.play(ALL_LEVELS[this.levelId].music ?? "world");
     const after = levelForXp(this.save.xp);
     if (after > before) {

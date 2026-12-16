@@ -3,6 +3,49 @@
 import type { EnemyDef } from "../engine/encounter";
 
 export const ENEMIES: Record<string, EnemyDef> = {
+  // ── street-level Syndicate patrol bots (field skirmishes, quick drills) ──
+  buggle: {
+    id: "buggle",
+    name: "A Buggle",
+    sprite: "buggle",
+    taunt: "bzzt. UNAUTHORIZED HUMAN. prepare for a very small fight.",
+    attack: "nips at your ankles with tiny malformed regexes!",
+  },
+  glitch: {
+    id: "glitch",
+    name: "A Glitch",
+    sprite: "glitch",
+    taunt: "y̶o̶u̶r̶ ̶s̶t̶a̶t̶e̶ is now m̴y̴ state.",
+    attack: "corrupts the byte you were fondest of!",
+  },
+  camby: {
+    id: "camby",
+    name: "A Camby",
+    sprite: "camby",
+    taunt: "SMILE. Everything you type is being minuted. Badly.",
+    attack: "files a wrong report about you, in triplicate!",
+  },
+  golemite: {
+    id: "golemite",
+    name: "A Golemite",
+    sprite: "golemite",
+    taunt: "CRUSH first. Ask requirements later.",
+    attack: "drops a brick of unreviewed code on your toes!",
+  },
+  mistbot: {
+    id: "mistbot",
+    name: "A Mistbot",
+    sprite: "mistbot",
+    taunt: "psssst. the docs are whatever I say they are.",
+    attack: "fogs your terminal with stale documentation!",
+  },
+  slopling: {
+    id: "slopling",
+    name: "A Slopling",
+    sprite: "slopling",
+    taunt: "i generated 400 of myself today. which one is canon? no one knows!",
+    attack: "splatters you with content of no fixed meaning!",
+  },
   drone: {
     id: "drone",
     name: "TR-41N-R",

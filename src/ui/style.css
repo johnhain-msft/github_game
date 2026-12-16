@@ -45,6 +45,17 @@ body {
   background: #000;
 }
 
+/* device-resolution text layer riding the pixel canvas (door marquees etc.) */
+#label-canvas {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+  pointer-events: none;
+  z-index: 2;
+}
+
 /* ---------- HUD ---------- */
 #hud {
   position: absolute;

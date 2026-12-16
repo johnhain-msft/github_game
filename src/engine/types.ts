@@ -38,7 +38,14 @@ export type EntitySpec =
   | { kind: "exit" }
   | { kind: "coin" }
   | { kind: "checkpoint" }
-  | { kind: "bot"; bot: string; range?: number }
+  | {
+      kind: "bot";
+      bot: string;
+      range?: number;
+      /** encounter id this bot challenges you with on contact (a field skirmish);
+       *  without one the bot is a mere nuisance: touch hurts + knocks back */
+      fight?: string;
+    }
   | { kind: "encounter"; encounterId: string }
   | { kind: "door"; target: string; label?: string; locked?: boolean }
   | { kind: "sign"; text: string[] }
@@ -69,6 +76,8 @@ export interface LevelData {
 export type StepEvent =
   | { type: "coin"; at: Vec; index: number }
   | { type: "hurt"; at: Vec; cause: "hazard" | "bot" }
+  /** a wandering Syndicate bot caught you — it wants a fight, not a shove */
+  | { type: "botFight"; encounterId: string; botIndex: number; at: Vec }
   | { type: "checkpoint"; at: Vec }
   | { type: "exit" }
   | { type: "encounter"; encounterId: string; index: number }
